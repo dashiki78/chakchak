@@ -1,0 +1,192 @@
+:root {
+  --bg: #f4f6f8;
+  --ink: #172b35;
+  --muted: #71818a;
+  --line: #e3e9eb;
+  --teal: #087f75;
+  --teal-dark: #076b64;
+  --pale: #e7f5f1;
+  --ok: #1f7a4d;
+  --warn: #b26a00;
+  --err: #b3261e;
+  --gray: #8a9399;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  font-size: 15px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: var(--ink);
+}
+button:hover {
+  background: #eef6f3;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button.primary {
+  background: var(--teal);
+  color: #fff;
+  border-color: var(--teal);
+}
+button.primary:hover {
+  background: var(--teal-dark);
+}
+input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  width: 100%;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  min-height: 100vh;
+}
+.shell aside {
+  background: #fff;
+  border-right: 1px solid var(--line);
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 18px;
+}
+.brand .mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--teal);
+  color: #fff;
+  font-size: 22px;
+}
+.brand small {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 2px;
+}
+nav a {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+}
+nav a.active {
+  background: var(--pale);
+  color: var(--teal);
+  font-weight: 700;
+}
+.who {
+  margin-top: auto;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+main {
+  padding: 24px 32px;
+  min-width: 0;
+}
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+h1 {
+  font-size: 22px;
+  margin: 0;
+}
+.panel {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+}
+.muted {
+  color: var(--muted);
+}
+.error {
+  color: var(--err);
+  font-size: 14px;
+}
+.login {
+  max-width: 420px;
+  margin: 8vh auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.login form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.save-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gray);
+}
+.save-status[data-state='SERVER_SAVED'] .dot {
+  background: var(--ok);
+}
+.save-status[data-state='SYNCING'] .dot {
+  background: var(--warn);
+}
+.save-status[data-state='LOCAL_ONLY'] .dot {
+  background: var(--warn);
+}
+.save-status[data-state='ERROR'] .dot,
+.save-status[data-state='OFFLINE'] .dot {
+  background: var(--err);
+}
+.student-shell {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 16px;
+}

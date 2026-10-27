@@ -2,16 +2,16 @@
 
 현재 상태: 아래 단계는 모두 실제 서버 앱에서 미구현이다. reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
 
-## M0. 저장소·실행 기반
+## M0. 저장소·실행 기반 — 완료 (2026-10-27)
 
-- [ ] 문서와 기존 코드를 읽고 최신 요구사항/구형 시연 동작 차이를 요약.
-- [ ] Node/패키지 관리/브라우저 대상 버전 확인, 의존성 선택·고정.
-- [ ] web/api/contracts/domain/ink 구조, formatter/typecheck/test 실행 준비.
-- [ ] Docker 로컬 DB·private 저장소, `.env.example`, 비밀값 제외 설정.
-- [ ] 마이그레이션 도구 선택, DB 런타임/관리 역할 분리.
-- [ ] 학원·계정·학생·담당 권한 골격과 개발용 시드.
+- [x] 문서와 기존 코드를 읽고 최신 요구사항/구형 시연 동작 차이를 요약. → ADR-001, docs/10 §1
+- [x] Node/패키지 관리/브라우저 대상 버전 확인, 의존성 선택·고정. → Node 22.14, pnpm 10.6, TypeScript 5.9.3(ADR-003), pnpm-lock.yaml
+- [x] web/api/contracts/domain/ink 구조, formatter/typecheck/test 실행 준비. → `pnpm typecheck / lint / test` 통과
+- [x] Docker 로컬 DB·private 저장소, `.env.example`, 비밀값 제외 설정. → Postgres 17.6 + RustFS 1.0.4(ADR-002). presigned PUT/GET·익명 거부·만료 확인
+- [x] 마이그레이션 도구 선택, DB 런타임/관리 역할 분리. → node-pg-migrate 9, SQL 파일. chakchak_migrator(소유자) / chakchak_app(비소유·NOBYPASSRLS). 0001_init up/down 확인
+- [x] 학원·계정·학생·담당 권한 골격과 개발용 시드. → 쿠키 세션·CSRF·학생 토큰, `pnpm db:seed` 멱등
 
-완료 조건: 새 환경에서 문서대로 설치·마이그레이션·시드를 실행하고 web/API를 켠다. 기존 파일을 파괴하지 않는다.
+완료 조건 충족: README대로 설치·마이그레이션·시드·web/API 기동 확인. 통합 테스트 13개 통과(`pnpm -F @chakchak/api test:integration`): tenant-context.test.ts(AUTH-04, AUTH-01 일부), auth.test.ts(AUTH-01/02/03 일부, CSRF).
 
 ## M1. PDF → 재사용 문제 블록 → 서버 복원
 
@@ -97,3 +97,4 @@
 | 날짜 | 단계 | 실제 완료 | 검증 | 남은 일 |
 |---|---|---|---|---|
 | 2026-10-27 | 문서 인계 | 개발 초기 문서·참고 HTML 정리 | 문서 링크·요구사항 점검 | M0부터 서버 앱 구현 |
+| 2026-10-27 | M0 | 워크스페이스, Docker Postgres+RustFS, DB 역할 분리, 초기 스키마·RLS, 인증(세션·CSRF·학생 토큰), 시드, 웹 로그인 골격 | 통합 13 통과(app 역할), typecheck/lint 통과, 브라우저 로그인 확인 | M1: 자산 업로드→교재함→크롭→정답→게시→학생 화면 |

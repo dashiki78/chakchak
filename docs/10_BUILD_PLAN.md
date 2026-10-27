@@ -15,7 +15,7 @@
 
 | 영역 | 패키지 | 확인 버전 | 비고 |
 |---|---|---|---|
-| 언어 | typescript | 7.0.2 | 네이티브 컴파일러 세대. vite/vitest와의 호환을 M0에서 확인하고 문제 시 5.9 계열로 고정 |
+| 언어 | typescript | 5.9.3 (고정) | 최신 7.0.2는 typescript-eslint 미지원(6.1 미만만). ADR-003 |
 | 서버 | fastify | 5.12.7 | Node ≥22.12 요구 충족 |
 | 서버 | @fastify/websocket, @fastify/cookie, @fastify/multipart, @fastify/cors, @fastify/static | 11.3.4 / 11.1.5 / 10.1.6 / 11.3.1 / 10.1.8 | |
 | DB | pg | 8.23.1 | 트랜잭션 로컬 tenant 컨텍스트 |
@@ -32,7 +32,7 @@
 | 로그 | pino | 10.4.0 | fastify 내장 로거. 사용자 자료 본문은 기록하지 않음 |
 | 실행 | tsx | 4.23.15 | 개발 서버·스크립트 |
 
-로컬 인프라: Docker Compose로 PostgreSQL 17과 MinIO를 띄운다. 이미지 태그는 Docker 데몬을 켠 뒤 M0에서 확인해 compose 파일에 고정한다.
+로컬 인프라: Docker Compose로 PostgreSQL 17.6과 RustFS 1.0.4를 띄운다. MinIO 공개 이미지는 받을 수 없어 교체했다(ADR-002).
 
 ## 3. 저장소 구조
 
@@ -46,7 +46,7 @@ packages/domain          상태 전이·정책 규칙. 순수 함수, DB 의존 
 packages/ink             획 모델, 좌표 변환, 지우기/undo 연산, 스냅샷
 db/migrations            번호가 붙은 SQL. 스키마·제약·RLS·인덱스
 db/seed                  개발 시드 (학원 2, 교사 2, 학생 6, 예시 PDF)
-tests/integration        API+DB 통합 (앱 런타임 DB 역할로 실행)
+apps/api/test            API+DB 통합 (앱 런타임 DB 역할로 실행, ADR-003)
 tests/e2e                Playwright
 docs                     요구사항·ADR·운영 노트
 ```
@@ -163,12 +163,12 @@ fixture는 07 §3대로 학원 2개, 교사 2명, 학생 6명이다. 관리자 �
 
 ## 8. 리스크와 미검증 항목
 
-- **TypeScript 7 호환**: vite/vitest/eslint 플러그인이 7.x를 지원하지 않으면 5.9 계열로 고정한다. M0 0-2에서 판정.
+- **TypeScript 7 호환**: 판정 완료. typescript-eslint가 미지원이라 5.9.3으로 고정했다(ADR-003).
 - **pdfjs worker 번들**: Vite에서 worker 경로가 어긋나면 렌더가 조용히 실패한다. M1 1-3에서 버전 일치와 로드 실패 오류 UX를 함께 확인한다.
 - **PDF.js 렌더 메모리**: 80MB·수백 페이지 PDF에서 페이지 캔버스를 모두 보관하지 않도록 LRU로 제한한다. 실제 크기는 M1에서 측정해 03의 기본값을 조정한다.
 - **암호 PDF 판정**: 서버는 PDF 본문을 렌더하지 않으므로 암호 여부를 매직 바이트로 알 수 없다. 클라이언트 렌더 실패 시 FAILED 사유를 서버에 기록하는 보조 API를 둔다.
 - **펜 실기기**: iPad/Android 펜 검증은 M2 이후 기기 확보 시까지 미검증으로 남긴다.
-- **Docker 데몬**: 현재 꺼져 있다. M0 0-3 전에 켜야 한다.
+- **Docker 데몬**: 개발 시작 전에 켜야 한다. compose의 healthcheck가 준비 완료를 기다린다.
 
 ## 9. M2~M6 개요
 

@@ -82,6 +82,24 @@ ADR 번호 / 날짜:
 - 상태: 채택
 
 
+### ADR-002 / 2026-10-27: 로컬 객체 저장소를 MinIO 대신 RustFS로
+
+- 문제: 04의 기본안은 MinIO였으나 2026-10-27 기준 Docker Hub `minio/minio`와 quay.io 공개 이미지를 받을 수 없다(pull access denied).
+- 선택한 방법: RustFS 1.0.4(Apache-2.0, S3 호환)를 docker-compose에 사용. AWS SDK v3로 버킷 생성·CORS·presigned PUT/GET·익명 거부·만료 URL 거부를 실제로 확인했다.
+- 대안과 선택 이유: bitnamilegacy/minio(동결, 업데이트 없음), SeaweedFS(설정 복잡), adobe/s3mock(테스트용). 유지보수 중이고 S3 API 호환이 확인된 RustFS를 택했다. API는 S3 SDK만 쓰므로 공급자 교체가 쉽다.
+- 제품 요구사항에 미치는 영향: 없음. private 저장소·짧은 서명 URL 요구는 그대로 충족한다.
+- 검증/되돌리기 방법: 통합 테스트의 자산 파이프라인(M1)이 S3 계약만 사용하는지 확인. 되돌릴 경우 compose 서비스만 교체한다.
+- 상태: 채택
+
+### ADR-003 / 2026-10-27: TypeScript 5.9 고정, 통합 테스트 위치, 인증 세션 방식
+
+- 문제: (1) npm 최신 TypeScript는 7.0.2이나 typescript-eslint 8.72가 6.1 미만만 지원한다. (2) 10의 구조는 tests/integration을 별도 패키지로 두었으나 api 내부 모듈을 직접 import하는 편이 단순하다. (3) 04는 세션 방식의 세부를 정하지 않았다.
+- 선택한 방법: (1) `typescript@~5.9.3` 고정. (2) 통합 테스트는 `apps/api/test/integration`, E2E는 `tests/e2e`. (3) 교사·원장은 서버 저장 세션(auth_sessions, 12시간, sha256 해시만 저장) + HttpOnly·SameSite=Lax 쿠키. 변경 요청은 `X-Requested-With: chakchak` 헤더와 Origin 허용 목록을 검사. 학생은 강사 발급 토큰(해시 저장)을 교환해 같은 토큰을 쿠키로 보유. 로그인·세션 확인은 RLS의 `app.actor_kind = 'AUTH'` 컨텍스트에서만 인증 테이블에 접근한다.
+- 대안과 선택 이유: JWT는 철회가 어려워 제외. 동기 토큰(CSRF 토큰 쿠키)보다 커스텀 헤더 방식이 단순하고 SPA에 충분하다.
+- 제품 요구사항에 미치는 영향: 없음.
+- 검증/되돌리기 방법: auth.test.ts, tenant-context.test.ts. TS 7은 typescript-eslint 지원 시 재평가.
+- 상태: 채택
+
 ## F. 기술 참고 자료
 
 설계 시 확인한 1차 자료. 버전/배포 API는 구현 당시 다시 확인한다.

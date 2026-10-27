@@ -1,0 +1,47 @@
+# 착착 로컬 개발 인프라. 실제 자격증명 없이 재현 가능한 환경.
+# 비밀값은 .env에서 읽는다 (.env.example 참고).
+services:
+  postgres:
+    image: postgres:17.6
+    container_name: chakchak-postgres
+    environment:
+      POSTGRES_DB: chakchak
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_SUPERUSER_PASSWORD:?.env에 PG_SUPERUSER_PASSWORD를 설정하세요}
+      PG_MIGRATOR_PASSWORD: ${PG_MIGRATOR_PASSWORD:?.env에 PG_MIGRATOR_PASSWORD를 설정하세요}
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:?.env에 PG_APP_PASSWORD를 설정하세요}
+    ports:
+      - '${PG_PORT:-5433}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d chakchak']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3 호환 private 객체 저장소. MinIO 공개 이미지는 2026-10 기준 Docker Hub에서 받을 수 없어 RustFS를 사용한다 (ADR-002).
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    container_name: chakchak-rustfs
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?.env에 S3_ACCESS_KEY를 설정하세요}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?.env에 S3_SECRET_KEY를 설정하세요}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ':9000'
+      RUSTFS_CONSOLE_ENABLE: 'true'
+    ports:
+      - '${S3_PORT:-9000}:9000'
+      - '${S3_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - objectdata:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf http://localhost:9000/health/live || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  objectdata:
