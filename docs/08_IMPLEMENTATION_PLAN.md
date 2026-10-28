@@ -1,6 +1,6 @@
 # 08. 구현 순서와 작업 목록
 
-현재 상태: 아래 단계는 모두 실제 서버 앱에서 미구현이다. reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
+현재 상태: M0~M2 완료, M3부터 미구현. reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
 
 ## M0. 저장소·실행 기반 — 완료 (2026-10-27)
 
@@ -13,32 +13,38 @@
 
 완료 조건 충족: README대로 설치·마이그레이션·시드·web/API 기동 확인. 통합 테스트 13개 통과(`pnpm -F @chakchak/api test:integration`): tenant-context.test.ts(AUTH-04, AUTH-01 일부), auth.test.ts(AUTH-01/02/03 일부, CSRF).
 
-## M1. PDF → 재사용 문제 블록 → 서버 복원
+## M1. PDF → 재사용 문제 블록 → 서버 복원 — 완료 (2026-10-28)
 
 **첫 번째 사용 가능한 결과물.** UI만 먼저 만들지 않고 저장과 함께 완성한다.
 
-- [ ] 교사 인증과 private asset 업로드 의도/완료 검증.
-- [ ] 교재 PDF 등록·재접속 후 교재함 복원.
-- [ ] 페이지 이동·확대·회전·크롭 영역 이동/크기·연속 저장.
-- [ ] 원본 ID·페이지·rect·회전·이미지·교재 버전 연결.
-- [ ] 손글씨 정답 캔버스, 임시 저장, undo/지우개.
-- [ ] 초안/게시 버전, 정답 누락 검사, 블록 검색·재사용.
-- [ ] 개발 시드 수업에 최소 한 문제 배정과 학생 읽기 범위 마련. (계획 편집 UI 없이 DB 시드로만 배정. 계획 UI는 M3)
-- [ ] 학생 문제 asset 접근, 채점 전 answer 요청 차단.
-- [ ] 실제 서버 재시작 후 블록·정답 복구.
+- [x] 교사 인증과 private asset 업로드 의도/완료 검증. → upload-intents(종류·MIME·크기 한도) → presigned PUT(5분) → complete(존재·크기 일치·매직 넘버·sha256) → READY/FAILED. assets.test.ts
+- [x] 교재 PDF 등록·재접속 후 교재함 복원. → 브라우저에서 pdf.js로 먼저 열어 암호·손상 판정 후 업로드, `/teacher/materials`. E2E 새 컨텍스트 복원, restart.test.ts
+- [x] 페이지 이동·확대·회전·크롭 영역 이동/크기·연속 저장. → 렌더 토큰으로 오래된 렌더 폐기(PDF-04), LRU 6페이지, 반대 방향 드래그·경계 클램프·모서리 조절(geometry.test.ts), 같은 페이지 10개 연속(content.test.ts PDF-05), 브라우저에서 4개 연속·회전 90°+125% 크롭 확인
+- [x] 원본 ID·페이지·rect·회전·이미지·교재 버전 연결. → problem_sources(stable_problem_id 포함)·block_units·unit_problems. 서버가 소유·READY·페이지 범위·이미지 재사용을 검증. ADR-004
+- [x] 손글씨 정답 캔버스, 임시 저장, undo/지우개. → 논리 좌표 InkCanvas, 획 단위 지우개, undo/redo(DELETE/RESTORE op), 250ms 묶음 전송·ACK 후에만 ‘서버 저장됨’. 브라우저에서 획 5개 → undo·지우개 → 새로고침 후 2개 복원 확인. 실제 펜 기기 미검증
+- [x] 초안/게시 버전, 정답 누락 검사, 블록 검색·재사용. → publish(BLK-01: 획 없으면 409+누락 unit, ‘강사 직접 확인’ 예외), answer_version=latest_seq 고정, 게시 후 획·제목 수정 차단, revise(BLK-02 새 버전·정답 복사), `/teacher/blocks` 검색·종류·상태·교재 필터
+- [x] 개발 시드 수업에 최소 한 문제 배정과 학생 읽기 범위 마련. → `pnpm db:seed`가 예시 교재(직접 제작 3쪽 PDF)를 등록하고, 학원 A의 최신 게시 한 문제 블록을 오늘 수업의 미배정 학생에게 배정(src/db/assign.ts). 게시 블록이 없으면 건너뛰고 안내
+- [x] 학생 문제 asset 접근, 채점 전 answer 요청 차단. → 학생은 자신에게 배정된 unit의 PROBLEM_CROP만 access, PDF·타 학생 크롭 404(AUTH-02). `/units/:executionId/answer`는 SELF_CHECK 이후에만(GRADE-01 403 ANSWER_NOT_AVAILABLE). 학생 DTO에 정답 ID·PDF 없음. learn.test.ts
+- [x] 실제 서버 재시작 후 블록·정답 복구. → restart.test.ts(앱·풀 종료 후 새 인스턴스에서 동일 DTO·ops·이미지), E2E 새 브라우저 컨텍스트
 
-통과: PDF-01~06, BLK-01~03 중 구현 범위, GRADE-01, AUTH-01/02. 학생 라이브 필기는 아직 다음 단계임을 명시.
+통과: PDF-01(직접 제작 PDF, 한글/스캔 PDF는 미검증), PDF-02/03/04/05/06, BLK-01/02(BLK-03은 M2 이후 배정 분리 검증), GRADE-01, AUTH-01/02(자산·교재·블록·ink·answer 전부 타 학원 404). 학생 라이브 필기는 M2.
 
-## M2. 문제 위 학생 필기·자가채점
+실행 명령: `pnpm -F @chakchak/api test:integration`(35개, chakchak_app 역할), `pnpm test`(ink 16개), `pnpm test:e2e`(Playwright 1개, 서버 실행 중 필요), 브라우저 수동 확인(Chrome, 마우스).
 
-- [ ] 논리 좌표·원본/학생/교사 레이어, 문항별 attempt.
-- [ ] 펜·지우개·undo·손가락 이동·여백 확장.
-- [ ] IndexedDB outbox와 서버 operations 저장·ACK.
-- [ ] 새로고침·강제 종료 후 저장 획 복구.
-- [ ] 다 풀었어요→해당 손글씨 정답→정오 선택→수정 시도.
-- [ ] 학생별·문항별 필기 분리, 서버 answer 접근 상태 검사.
+미검증·남은 일: 한글/스캔/80MB 실제 교재 PDF 렌더 성능, iPad/Android 펜, 태블릿에서 `S3_PUBLIC_ENDPOINT` 설정 후 접속, 개념·영상·독립 세트 블록(M3), 학생 필기·자가채점(M2).
 
-통과: INK-01~03/05, GRADE-01/02, AUTH-02. 실제 펜 장치 검증은 확보 즉시 추가하고 미검증 표시 유지.
+## M2. 문제 위 학생 필기·자가채점 — 완료 (2026-10-28)
+
+- [x] 논리 좌표·원본/학생/교사 레이어, 문항별 attempt. → 시도마다 ATTEMPT ink 문서 + STUDENT 레이어(ADR-005). 원본 이미지는 img 레이어, 정답·교사 획은 overlay 레이어로 분리. solve.test.ts BLK-03(같은 블록 두 학생 문서 분리)
+- [x] 펜·지우개·undo·손가락 이동·여백 확장. → 펜/획 지우개/undo·redo, 손가락 한 개 이동·두 개 확대, 마우스 ‘이동’ 도구, ‘여백 추가’(좌표 불변). 손가락·펜 구분은 마우스·코드로만 확인, 실기기 미검증(INK-04)
+- [x] IndexedDB outbox와 서버 operations 저장·ACK. → 문서별 clientId·clientSeq·미전송 op 보관, 250ms 묶음, ACK된 것만 제거, online 이벤트·지수 백오프 재전송
+- [x] 새로고침·강제 종료 후 저장 획 복구. → E2E: 서버 불통 중 필기 → 새로고침 → ‘저장 안 된 획 다시 보내는 중’ → 복구 후 snapshot 3획(INK-05). 브라우저 수동: 새로고침 후 획·여백 복원
+- [x] 다 풀었어요→해당 손글씨 정답→정오 선택→수정 시도. → complete(워터마크 검사·멱등), 정답 겹침 패널, self-check CORRECT/INCORRECT, 틀리면 ‘이어서 고치기’(op 복사)/‘새로 풀기’, 정책(ALWAYS/ON_WRONG/WAIT_TEACHER/TEACHER_CHECK)에 따라 AWAITING_REVIEW, 강사 review(PASSED/RETRY/DEFERRED)
+- [x] 학생별·문항별 필기 분리, 서버 answer 접근 상태 검사. → 타 학생 문서 404, 정답 문서 404, SELF_CHECK/AWAITING_REVIEW/이전 시도 쓰기 409, 정답은 isAnswerVisible 상태에서만
+
+통과: INK-01/02/03/05, GRADE-01/02, AUTH-02, BLK-03. INK-04(펜+손바닥)·INK-06(두 기기 lease)은 미검증(M4). 실행 명령: `pnpm test`(domain 6·ink 16), `pnpm -F @chakchak/api test:integration`(40), `pnpm test:e2e`(2), Chrome 수동: 필기 3획·여백·새로고침 복원·다 풀었어요·틀렸어요(이어서)·2번째 시도·맞았어요·완료, DB에서 시도 1(INCORRECT, 3 op)·시도 2(CORRECT, 4 op) 확인.
+
+미검증·남은 일: iPad/Android 펜·손바닥, 교사 첨삭 레이어 UI(M4), 강사 판정 UI(M4 모니터링에서), 도움 요청 버튼(M4).
 
 ## M3. 네 블록 수업 편성·독립 세트
 
@@ -98,3 +104,6 @@
 |---|---|---|---|---|
 | 2026-10-27 | 문서 인계 | 개발 초기 문서·참고 HTML 정리 | 문서 링크·요구사항 점검 | M0부터 서버 앱 구현 |
 | 2026-10-27 | M0 | 워크스페이스, Docker Postgres+RustFS, DB 역할 분리, 초기 스키마·RLS, 인증(세션·CSRF·학생 토큰), 시드, 웹 로그인 골격 | 통합 13 통과(app 역할), typecheck/lint 통과, 브라우저 로그인 확인 | M1: 자산 업로드→교재함→크롭→정답→게시→학생 화면 |
+| 2026-10-28 | M1 | 자산 파이프라인(presigned PUT·서버 검증), 교재함, pdf.js 크롭 작업실, 한 문제 블록 초안/게시/새 버전, 정답 ink ops+ACK, 보관함, 시드 배정, 학생 현재 활동·정답 차단, 멱등 키·감사 이벤트 | 통합 35(신규 22) 통과, ink 단위 16, Playwright E2E 1, Chrome 수동: 크롭 4개·회전 크롭·정답 5획→undo·지우개→새로고침 복원→게시→시드 배정→학생 화면, 손상 PDF 거부 | M2: 학생 필기 레이어·IndexedDB 아웃박스·다 풀었어요→자가채점. 펜 실기기 미검증 |
+| 2026-10-28 | 기기 모델 전환 (ADR-006) | 학생 로그인 제거, 태블릿 기기 계정·세션, 강사 PC 학생 인/아웃 API·화면, 태블릿 대기 화면·자동 전환, 시드 기기 계정 7개, 0002 마이그레이션 | 통합 40(auth 재작성), E2E 2(기기 로그인→인→수업→아웃), Chrome 수동 | 실시간 전환(M4 WebSocket), 기기 온라인 표시 정밀화 |
+| 2026-10-28 | M2 | 시도별 ATTEMPT 문서·STUDENT 레이어, 학생 ink 쓰기 권한·잠금, IndexedDB 아웃박스, complete(워터마크)·self-check·review API, 도메인 전이 규칙, 학생 풀이 화면(펜·지우개·undo·이동·확대·여백·정답 겹침·자가채점) | 통합 40(신규 5), domain 6, E2E 2(오프라인 복구 포함), Chrome 수동 전체 흐름 | M3: 개념·영상·독립 세트 블록, 수업계획 편집·게시. 펜 실기기·교사 첨삭 UI 미검증 |

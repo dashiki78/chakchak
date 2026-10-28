@@ -5,6 +5,12 @@ import './styles.css';
 import { AuthProvider } from './auth/AuthProvider';
 import { LoginPage } from './pages/LoginPage';
 import { MemberShell, Placeholder, StudentShell } from './pages/Shells';
+import { MaterialsPage } from './pages/MaterialsPage';
+import { CropWorkshopPage } from './pages/CropWorkshopPage';
+import { BlocksPage } from './pages/BlocksPage';
+import { BlockEditorPage } from './pages/BlockEditorPage';
+import { LearnPage } from './pages/LearnPage';
+import { DevicesPage } from './pages/DevicesPage';
 
 const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/login" replace /> },
@@ -12,19 +18,11 @@ const router = createBrowserRouter([
   {
     element: <MemberShell />,
     children: [
-      {
-        path: '/teacher/materials',
-        element: (
-          <Placeholder
-            title="PDF 교재함"
-            note="M1에서 구현합니다. 교재 업로드·크롭 작업실이 여기에 들어갑니다."
-          />
-        ),
-      },
-      {
-        path: '/teacher/blocks',
-        element: <Placeholder title="블록 보관함" note="M1에서 구현합니다." />,
-      },
+      { path: '/teacher/devices', element: <DevicesPage /> },
+      { path: '/teacher/materials', element: <MaterialsPage /> },
+      { path: '/teacher/materials/:textbookId', element: <CropWorkshopPage /> },
+      { path: '/teacher/blocks', element: <BlocksPage /> },
+      { path: '/teacher/blocks/:versionId', element: <BlockEditorPage /> },
       {
         path: '/director/live',
         element: <Placeholder title="원장 관제" note="M6에서 구현합니다." />,
@@ -33,12 +31,7 @@ const router = createBrowserRouter([
   },
   {
     element: <StudentShell />,
-    children: [
-      {
-        path: '/learn',
-        element: <Placeholder title="오늘 수업" note="배정된 문제는 M1 후반에서 표시합니다." />,
-      },
-    ],
+    children: [{ path: '/learn', element: <LearnPage /> }],
   },
 ]);
 

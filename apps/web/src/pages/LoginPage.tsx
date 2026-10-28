@@ -4,18 +4,20 @@ import { useAuth } from '../auth/AuthProvider';
 import { ApiError } from '../api/client';
 import { homeFor } from './routes';
 
+/** 강사·원장 로그인과 태블릿 기기 로그인. 학생 로그인은 없다(ADR-006). */
 export function LoginPage() {
-  const { principal, login, redeemStudent } = useAuth();
+  const { principal, login, deviceLogin } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [token, setToken] = useState('');
-  const [busy, setBusy] = useState<'member' | 'student' | null>(null);
+  const [deviceId, setDeviceId] = useState('');
+  const [devicePassword, setDevicePassword] = useState('');
+  const [busy, setBusy] = useState<'member' | 'device' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (principal) return <Navigate to={homeFor(principal)} replace />;
 
-  async function run(kind: 'member' | 'student', fn: () => Promise<unknown>) {
+  async function run(kind: 'member' | 'device', fn: () => Promise<unknown>) {
     setBusy(kind);
     setError(null);
     try {
@@ -32,9 +34,9 @@ export function LoginPage() {
     ev.preventDefault();
     void run('member', () => login(email, password));
   };
-  const onStudent = (ev: FormEvent) => {
+  const onDevice = (ev: FormEvent) => {
     ev.preventDefault();
-    void run('student', () => redeemStudent(token));
+    void run('device', () => deviceLogin(deviceId, devicePassword));
   };
 
   return (
@@ -70,20 +72,32 @@ export function LoginPage() {
         </form>
       </section>
       <section className="panel">
-        <h1>학생 입장</h1>
-        <p className="muted">선생님이 발급한 입장 코드를 입력하세요.</p>
-        <form onSubmit={onStudent}>
+        <h1>태블릿 로그인</h1>
+        <p className="muted">
+          태블릿마다 발급된 기기 계정으로 로그인합니다. 학생은 로그인하지 않으며, 선생님이 PC에서 이
+          태블릿에 학생을 지정하면 수업 화면이 열립니다.
+        </p>
+        <form onSubmit={onDevice}>
           <input
-            placeholder="입장 코드"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
+            placeholder="기기 아이디 (예: tablet-1)"
+            value={deviceId}
+            onChange={(e) => setDeviceId(e.target.value)}
             required
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
+            autoComplete="username"
+          />
+          <input
+            type="password"
+            placeholder="기기 비밀번호"
+            autoComplete="current-password"
+            value={devicePassword}
+            onChange={(e) => setDevicePassword(e.target.value)}
+            required
           />
           <button className="primary" type="submit" disabled={busy !== null}>
-            {busy === 'student' ? '확인 중…' : '입장'}
+            {busy === 'device' ? '확인 중…' : '이 태블릿 로그인'}
           </button>
         </form>
       </section>

@@ -14,11 +14,15 @@
     "test": "pnpm -r test",
     "db:migrate": "pnpm --filter @chakchak/api db:migrate",
     "db:migrate:down": "pnpm --filter @chakchak/api db:migrate:down",
-    "db:seed": "pnpm --filter @chakchak/api db:seed"
+    "db:seed": "pnpm --filter @chakchak/api db:seed",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.1",
     "@types/node": "^22.19.0",
+    "@types/pg": "^8.23.1",
     "eslint": "^10.13.0",
+    "pg": "^8.23.1",
     "prettier": "^3.9.10",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.72.1"

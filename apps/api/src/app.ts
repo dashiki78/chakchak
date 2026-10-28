@@ -9,13 +9,21 @@ import { AppError } from './errors.js';
 import { allowedOrigins, type Env } from './config/env.js';
 import { authPlugin } from './auth/plugin.js';
 import { authRoutes } from './routes/auth.js';
+import { assetRoutes } from './routes/assets.js';
+import { textbookRoutes } from './routes/textbooks.js';
+import { blockRoutes } from './routes/blocks.js';
+import { inkRoutes } from './routes/ink.js';
+import { learnRoutes } from './routes/learn.js';
+import { deviceRoutes } from './routes/devices.js';
+import { ObjectStorage } from './storage/s3.js';
 
 export interface AppDeps {
   env: Env;
   pool: Pool;
+  storage?: ObjectStorage;
 }
 
-export async function buildApp({ env, pool }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ env, pool, storage }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     genReqId: () => randomUUID(),
     logger: {
@@ -30,6 +38,10 @@ export async function buildApp({ env, pool }: AppDeps): Promise<FastifyInstance>
 
   app.decorate('pool', pool);
   app.decorate('env', env);
+  const store = storage ?? new ObjectStorage(env);
+  app.decorate('storage', store);
+  // private 버킷·브라우저 직접 업로드 CORS. 로컬 개발·테스트 환경에서 멱등하게 보장한다.
+  await store.ensureBucket(allowedOrigins(env));
 
   await app.register(cookie, { secret: env.SESSION_SECRET });
   await app.register(cors, {
@@ -92,6 +104,12 @@ export async function buildApp({ env, pool }: AppDeps): Promise<FastifyInstance>
 
   await app.register(authPlugin);
   await app.register(authRoutes);
+  await app.register(assetRoutes);
+  await app.register(textbookRoutes);
+  await app.register(blockRoutes);
+  await app.register(inkRoutes);
+  await app.register(learnRoutes);
+  await app.register(deviceRoutes);
 
   app.get('/api/v1/health', async () => {
     const r = await pool.query<{ ok: number }>('select 1 as ok');
@@ -105,5 +123,6 @@ declare module 'fastify' {
   interface FastifyInstance {
     pool: Pool;
     env: Env;
+    storage: ObjectStorage;
   }
 }

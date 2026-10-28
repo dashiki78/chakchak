@@ -3,9 +3,16 @@ import { withTenantTx } from '../db/tenant.js';
 import { errors } from '../errors.js';
 import { verifyPassword } from './password.js';
 import { generateToken, hashToken } from './tokens.js';
-import type { MemberPrincipal, MemberRole, StudentPrincipal } from './principal.js';
+import type {
+  DevicePrincipal,
+  MemberPrincipal,
+  MemberRole,
+  StudentPrincipal,
+} from './principal.js';
 
 export const MEMBER_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12시간
+/** 기기 세션은 길게 둔다. 태블릿은 수업마다 다시 로그인하지 않고, 강사가 PC에서 학생을 바꾼다. */
+export const DEVICE_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90일
 const LAST_SEEN_THROTTLE_MS = 60 * 1000;
 
 interface MembershipRow {
@@ -139,79 +146,108 @@ export async function revokeMemberSession(pool: Pool, sessionId: string): Promis
   );
 }
 
-/**
- * 학생 입장 토큰 교환. 토큰 자체가 학생 세션 자격증명이 된다(해시만 DB 보관).
- * 유효하면 device_id·last_seen을 기록하고 StudentPrincipal을 돌려준다.
- */
-export async function redeemStudentToken(
+// ---------------------------------------------------------------------------
+// 기기 계정 (ADR-006)
+// ---------------------------------------------------------------------------
+
+/** 태블릿 기기 로그인. 아이디는 전체에서 유일하다. */
+export async function loginDevice(
   pool: Pool,
-  input: { token: string; deviceId?: string | undefined },
-): Promise<StudentPrincipal | null> {
-  const hash = hashToken(input.token);
-  return withTenantTx(pool, { kind: 'AUTH' }, async (c) => {
-    const r = await c.query<{
-      id: string;
-      student_id: string;
-      academy_id: string;
-      expires_at: Date;
-    }>(
-      `SELECT id, student_id, academy_id, expires_at FROM student_access_sessions
-        WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()`,
-      [hash],
+  input: { loginId: string; password: string; userAgent?: string | undefined },
+): Promise<{ token: string; expiresAt: Date; principal: DevicePrincipal | StudentPrincipal }> {
+  const session = await withTenantTx(pool, { kind: 'AUTH' }, async (c) => {
+    const d = await c.query<{ id: string; password_hash: string }>(
+      `SELECT id, password_hash FROM devices WHERE lower(login_id) = lower($1) AND status = 'ACTIVE'`,
+      [input.loginId],
     );
-    const row = r.rows[0];
-    if (!row) return null;
+    const device = d.rows[0];
+    const ok = device ? await verifyPassword(device.password_hash, input.password) : false;
+    if (!device || !ok)
+      throw errors.unauthenticated('기기 아이디 또는 비밀번호가 올바르지 않습니다.');
+    const { token, hash } = generateToken();
+    const expiresAt = new Date(Date.now() + DEVICE_SESSION_TTL_MS);
     await c.query(
-      `UPDATE student_access_sessions SET last_seen_at = now(), device_id = COALESCE($2, device_id) WHERE id = $1`,
-      [row.id, input.deviceId ?? null],
+      `INSERT INTO device_sessions (device_id, token_hash, expires_at, user_agent) VALUES ($1, $2, $3, $4)`,
+      [device.id, hash, expiresAt, input.userAgent ?? null],
     );
-    // 학생 표시명은 학원 컨텍스트에서 읽는다 (AUTH 컨텍스트는 students를 열지 않는다).
-    const name = await withTenantTx(
-      pool,
-      { kind: 'SYSTEM', academyId: row.academy_id },
-      async (c2) =>
-        (
-          await c2.query<{ display_name: string }>(
-            `SELECT display_name FROM students WHERE id = $1 AND status = 'ACTIVE'`,
-            [row.student_id],
-          )
-        ).rows[0]?.display_name,
-    );
-    if (!name) return null;
-    return {
-      kind: 'STUDENT',
-      accessSessionId: row.id,
-      studentId: row.student_id,
-      academyId: row.academy_id,
-      displayName: name,
-      expiresAt: row.expires_at,
-    };
+    await c.query(`UPDATE devices SET last_seen_at = now() WHERE id = $1`, [device.id]);
+    return { token, expiresAt };
   });
+  const principal = await resolveDeviceSession(pool, session.token);
+  if (!principal) throw errors.unauthenticated('기기 로그인에 실패했습니다.');
+  return { ...session, principal };
 }
 
-/** 강사가 학생별 입장 토큰을 발급한다. 호출자는 이미 MEMBER 컨텍스트로 검증된 상태여야 한다. */
-export async function issueStudentToken(
+/**
+ * 기기 세션 쿠키 → 현재 할당에 따라 StudentPrincipal 또는 DevicePrincipal.
+ * 학생 표시명은 학원 컨텍스트에서 읽는다 (AUTH 컨텍스트는 students를 열지 않는다).
+ */
+export async function resolveDeviceSession(
   pool: Pool,
-  ctx: { academyId: string; membershipId: string },
-  input: { studentId: string; ttlMs: number },
-): Promise<{ token: string; expiresAt: Date; accessSessionId: string }> {
-  const { token, hash } = generateToken();
-  const expiresAt = new Date(Date.now() + input.ttlMs);
-  return withTenantTx(
-    pool,
-    { kind: 'MEMBER', academyId: ctx.academyId, actorId: ctx.membershipId },
-    async (c) => {
-      const exists = await c.query('SELECT 1 FROM students WHERE id = $1 AND status = $2', [
-        input.studentId,
-        'ACTIVE',
+  token: string,
+): Promise<DevicePrincipal | StudentPrincipal | null> {
+  const hash = hashToken(token);
+  const row = await withTenantTx(pool, { kind: 'AUTH' }, async (c) => {
+    const r = await c.query<{
+      session_id: string;
+      device_id: string;
+      device_name: string;
+      academy_id: string;
+      last_seen_at: Date;
+      assignment_id: string | null;
+      student_id: string | null;
+    }>(
+      `SELECT s.id AS session_id, d.id AS device_id, d.name AS device_name, d.academy_id, s.last_seen_at,
+              a.id AS assignment_id, a.student_id
+         FROM device_sessions s
+         JOIN devices d ON d.id = s.device_id AND d.status = 'ACTIVE'
+         LEFT JOIN device_assignments a ON a.device_id = d.id AND a.released_at IS NULL
+        WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
+      [hash],
+    );
+    const x = r.rows[0];
+    if (!x) return null;
+    if (Date.now() - x.last_seen_at.getTime() > LAST_SEEN_THROTTLE_MS) {
+      await c.query('UPDATE device_sessions SET last_seen_at = now() WHERE id = $1', [
+        x.session_id,
       ]);
-      if (exists.rowCount === 0) throw errors.notFound('학생을 찾을 수 없습니다.');
-      const r = await c.query<{ id: string }>(
-        `INSERT INTO student_access_sessions (academy_id, student_id, token_hash, expires_at, created_by_membership_id)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [ctx.academyId, input.studentId, hash, expiresAt, ctx.membershipId],
-      );
-      return { token, expiresAt, accessSessionId: r.rows[0]!.id };
-    },
+      await c.query('UPDATE devices SET last_seen_at = now() WHERE id = $1', [x.device_id]);
+    }
+    return x;
+  });
+  if (!row) return null;
+  const base = {
+    deviceSessionId: row.session_id,
+    deviceId: row.device_id,
+    deviceName: row.device_name,
+    academyId: row.academy_id,
+  };
+  if (!row.assignment_id || !row.student_id) return { kind: 'DEVICE', ...base };
+  const name = await withTenantTx(
+    pool,
+    { kind: 'SYSTEM', academyId: row.academy_id },
+    async (c) =>
+      (
+        await c.query<{ display_name: string }>(
+          `SELECT display_name FROM students WHERE id = $1 AND status = 'ACTIVE'`,
+          [row.student_id],
+        )
+      ).rows[0]?.display_name,
+  );
+  if (!name) return { kind: 'DEVICE', ...base };
+  return {
+    kind: 'STUDENT',
+    ...base,
+    assignmentId: row.assignment_id,
+    studentId: row.student_id,
+    displayName: name,
+  };
+}
+
+export async function revokeDeviceSession(pool: Pool, sessionId: string): Promise<void> {
+  await withTenantTx(pool, { kind: 'AUTH' }, (c) =>
+    c.query('UPDATE device_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [
+      sessionId,
+    ]),
   );
 }

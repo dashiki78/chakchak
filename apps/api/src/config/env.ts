@@ -10,6 +10,8 @@ const envSchema = z.object({
   DATABASE_URL_APP: z.string().url(),
   DATABASE_URL_MIGRATOR: z.string().url().optional(),
   S3_ENDPOINT: z.string().url(),
+  /** 브라우저가 접근하는 저장소 주소(태블릿 접속 시 PC IP). 없으면 S3_ENDPOINT. */
+  S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default('us-east-1'),
   S3_BUCKET: z.string().min(1),
   S3_ACCESS_KEY: z.string().min(1),

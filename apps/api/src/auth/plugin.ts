@@ -3,10 +3,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { allowedOrigins } from '../config/env.js';
 import { errors } from '../errors.js';
 import type { MemberPrincipal, Principal, StudentPrincipal } from './principal.js';
-import { redeemStudentToken, resolveMemberSession } from './sessions.js';
+import { resolveDeviceSession, resolveMemberSession } from './sessions.js';
 
 export const MEMBER_COOKIE = 'chakchak_session';
-export const STUDENT_COOKIE = 'chakchak_student';
+export const DEVICE_COOKIE = 'chakchak_device';
 export const CSRF_HEADER = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'chakchak';
 
@@ -21,6 +21,7 @@ declare module 'fastify' {
 /**
  * 모든 요청에서 쿠키를 읽어 principal을 결정한다. 인증 실패는 여기서 던지지 않고 null로 둔다.
  * 변경 요청(POST/PUT/PATCH/DELETE)은 CSRF 헤더와 Origin을 검사한다. 쿠키만으로는 통과하지 않는다.
+ * 기기 쿠키는 현재 할당에 따라 STUDENT 또는 DEVICE principal이 된다(ADR-006).
  */
 export const authPlugin = fp(async (app: FastifyInstance) => {
   const origins = new Set(allowedOrigins(app.env));
@@ -42,9 +43,9 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
       req.principal = await resolveMemberSession(app.pool, memberToken);
       if (req.principal) return;
     }
-    const studentToken = req.cookies[STUDENT_COOKIE];
-    if (studentToken) {
-      req.principal = await redeemStudentToken(app.pool, { token: studentToken });
+    const deviceToken = req.cookies[DEVICE_COOKIE];
+    if (deviceToken) {
+      req.principal = await resolveDeviceSession(app.pool, deviceToken);
     }
   });
 });
@@ -69,15 +70,20 @@ export function requireMember(
   return p;
 }
 
+/** 학생이 할당된 태블릿만 통과. 할당이 없는 기기는 401(대기 화면으로 안내). */
 export function requireStudent(req: FastifyRequest): StudentPrincipal {
   const p = req.principal;
   if (!p || p.kind !== 'STUDENT')
-    throw errors.unauthenticated('학생 입장 정보가 없거나 만료되었습니다.');
+    throw errors.unauthenticated(
+      p?.kind === 'DEVICE'
+        ? '이 태블릿에 아직 학생이 할당되지 않았습니다.'
+        : '태블릿 로그인 정보가 없거나 만료되었습니다.',
+    );
   return p;
 }
 
 export function clearAuthCookies(app: FastifyInstance, reply: FastifyReply): void {
   reply.clearCookie(MEMBER_COOKIE, { path: '/' });
-  reply.clearCookie(STUDENT_COOKIE, { path: '/' });
+  reply.clearCookie(DEVICE_COOKIE, { path: '/' });
   void app;
 }

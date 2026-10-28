@@ -9,7 +9,7 @@ const LABEL: Record<SaveState, { icon: string; text: string }> = {
   OFFLINE: { icon: '⚠', text: '연결 끊김' },
 };
 
-export function SaveStatus({ state, detail }: { state: SaveState; detail?: string }) {
+export function SaveStatus({ state, detail }: { state: SaveState; detail?: string | undefined }) {
   const l = LABEL[state];
   return (
     <span

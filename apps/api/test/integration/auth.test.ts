@@ -3,9 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { Client, testApp } from '../helpers/app.js';
 import { migratorClient, purgeAcademies } from '../helpers/db.js';
 import { createAcademyFixture, type AcademyFixture } from '../helpers/fixtures.js';
-import { issueStudentToken } from '../../src/auth/sessions.js';
 
-describe('auth: 로그인·세션·CSRF·학생 입장 (AUTH-01/02/03 일부)', () => {
+describe('auth: 로그인·세션·CSRF·기기 계정·학생 인/아웃 (AUTH-01/02/03 일부, ADR-006)', () => {
   const admin = migratorClient();
   const A = '0a000000-0000-4000-8000-00000000a001';
   const B = '0b000000-0000-4000-8000-00000000b001';
@@ -24,6 +23,16 @@ describe('auth: 로그인·세션·CSRF·학생 입장 (AUTH-01/02/03 일부)', 
     await purgeAcademies(admin, [A, B]);
     await admin.end();
   });
+
+  async function teacher(f: AcademyFixture) {
+    const c = new Client(app);
+    const r = await c.call('POST', '/api/v1/auth/login', {
+      email: f.teacher.email,
+      password: f.teacher.password,
+    });
+    expect(r.statusCode).toBe(200);
+    return c;
+  }
 
   it('교사 로그인 → me → 역할 가드 → 로그아웃 후 거부', async () => {
     const c = new Client(app);
@@ -103,49 +112,162 @@ describe('auth: 로그인·세션·CSRF·학생 입장 (AUTH-01/02/03 일부)', 
     expect((await c.call('GET', '/api/v1/auth/me')).statusCode).toBe(401);
   });
 
-  it('학생 입장 토큰: 발급 → 교환 → 학생 가드 → 교사 가드 거부 → 만료/철회 거부', async () => {
-    const student = fa.students[0]!;
-    const issued = await issueStudentToken(
-      app.pool,
-      { academyId: A, membershipId: fa.teacher.membershipId },
-      { studentId: student.id, ttlMs: 60_000 },
-    );
-    const c = new Client(app);
-    const r = await c.call('POST', '/api/v1/student-access/redeem', {
-      token: issued.token,
-      deviceId: 'tablet-1',
+  it('기기 계정: 교사가 만들고 → 태블릿 로그인(대기) → 강사 PC에서 학생 인 → 학생 화면 → 아웃 → 대기', async () => {
+    const ta = await teacher(fa);
+    const created = await ta.call('POST', '/api/v1/devices', {
+      name: '태블릿 1',
+      loginId: 'tab-a-1',
+      password: 'tablet-pass-1',
     });
-    expect(r.statusCode).toBe(200);
-    expect(r.json().principal).toEqual({
+    expect(created.statusCode, created.body).toBe(201);
+    const deviceId = created.json().id as string;
+    expect(created.json()).toMatchObject({
+      name: '태블릿 1',
+      loginId: 'tab-a-1',
+      status: 'ACTIVE',
+      assignment: null,
+    });
+    // 같은 아이디는 거부
+    const dupe = await ta.call('POST', '/api/v1/devices', {
+      name: '다른 이름',
+      loginId: 'TAB-A-1',
+      password: 'x'.repeat(8),
+    });
+    expect(dupe.statusCode).toBe(400);
+
+    const tablet = new Client(app);
+    const bad = await tablet.call('POST', '/api/v1/auth/device-login', {
+      loginId: 'tab-a-1',
+      password: 'wrong',
+    });
+    expect(bad.statusCode).toBe(401);
+    const login = await tablet.call('POST', '/api/v1/auth/device-login', {
+      loginId: 'tab-a-1',
+      password: 'tablet-pass-1',
+    });
+    expect(login.statusCode, login.body).toBe(200);
+    expect(login.json().principal).toEqual({
+      kind: 'DEVICE',
+      academyId: A,
+      deviceId,
+      deviceName: '태블릿 1',
+    });
+    // 할당 전에는 학생 API 불가, 교사 API 불가
+    expect((await tablet.call('GET', '/api/v1/learn/ping')).statusCode).toBe(401);
+    expect((await tablet.call('GET', '/api/v1/teacher/ping')).statusCode).toBe(401);
+    expect((await tablet.call('GET', '/api/v1/me/current-activity')).statusCode).toBe(401);
+
+    // 학생 인 (강사 PC)
+    const student = fa.students[0]!;
+    const assign = await ta.call('POST', `/api/v1/devices/${deviceId}/assign`, {
+      studentId: student.id,
+    });
+    expect(assign.statusCode, assign.body).toBe(200);
+    expect(assign.json().assignment).toMatchObject({
+      studentId: student.id,
+      studentName: student.name,
+    });
+    const me = await tablet.call('GET', '/api/v1/auth/me');
+    expect(me.json().principal).toEqual({
       kind: 'STUDENT',
       academyId: A,
+      deviceId,
+      deviceName: '태블릿 1',
       studentId: student.id,
       displayName: student.name,
     });
-    expect((await c.call('GET', '/api/v1/learn/ping')).json()).toEqual({
+    expect((await tablet.call('GET', '/api/v1/learn/ping')).json()).toEqual({
       academyId: A,
       studentId: student.id,
     });
-    expect((await c.call('GET', '/api/v1/teacher/ping')).statusCode).toBe(401);
+    const list = await ta.call('GET', '/api/v1/students');
+    expect(
+      list.json().students.find((s: { id: string }) => s.id === student.id).assignedDeviceName,
+    ).toBe('태블릿 1');
 
-    const bad = await new Client(app).call('POST', '/api/v1/student-access/redeem', {
-      token: 'x'.repeat(40),
+    // 같은 학생을 다른 기기에 인하면 이전 기기는 자동으로 대기
+    const second = await ta.call('POST', '/api/v1/devices', {
+      name: '태블릿 2',
+      loginId: 'tab-a-2',
+      password: 'tablet-pass-2',
     });
-    expect(bad.statusCode).toBe(401);
+    const re = await ta.call('POST', `/api/v1/devices/${second.json().id}/assign`, {
+      studentId: student.id,
+    });
+    expect(re.statusCode).toBe(200);
+    expect((await tablet.call('GET', '/api/v1/auth/me')).json().principal.kind).toBe('DEVICE');
+    expect((await tablet.call('GET', '/api/v1/learn/ping')).statusCode).toBe(401);
+    const hist = await admin.query(
+      `SELECT release_reason FROM device_assignments WHERE device_id = $1 ORDER BY assigned_at`,
+      [deviceId],
+    );
+    expect(hist.rows.map((r) => r.release_reason)).toEqual(['REASSIGNED']);
 
-    await admin.query(`UPDATE student_access_sessions SET revoked_at = now() WHERE id = $1`, [
-      issued.accessSessionId,
+    // 다시 인 → 학생 아웃(수업 종료) → 대기, 수행 기록은 남고 할당 이력에 LESSON_END
+    await ta.call('POST', `/api/v1/devices/${deviceId}/assign`, { studentId: fa.students[1]!.id });
+    expect((await tablet.call('GET', '/api/v1/auth/me')).json().principal.displayName).toBe(
+      fa.students[1]!.name,
+    );
+    const out = await ta.call('POST', `/api/v1/devices/${deviceId}/release`);
+    expect(out.statusCode).toBe(200);
+    expect(out.json().assignment).toBeNull();
+    expect((await tablet.call('GET', '/api/v1/auth/me')).json().principal.kind).toBe('DEVICE');
+    const devices = await ta.call('GET', '/api/v1/devices');
+    expect(devices.json().devices.map((d: { name: string }) => d.name)).toEqual([
+      '태블릿 1',
+      '태블릿 2',
     ]);
-    expect((await c.call('GET', '/api/v1/learn/ping')).statusCode).toBe(401);
+
+    // 기기 비활성화 → 세션 철회
+    const off = await ta.call('PATCH', `/api/v1/devices/${deviceId}`, { status: 'INACTIVE' });
+    expect(off.json().status).toBe('INACTIVE');
+    expect((await tablet.call('GET', '/api/v1/auth/me')).statusCode).toBe(401);
+    const noLogin = await new Client(app).call('POST', '/api/v1/auth/device-login', {
+      loginId: 'tab-a-1',
+      password: 'tablet-pass-1',
+    });
+    expect(noLogin.statusCode).toBe(401);
   });
 
-  it('교사는 타 학원 학생에게 토큰을 발급할 수 없다 (AUTH-01)', async () => {
-    await expect(
-      issueStudentToken(
-        app.pool,
-        { academyId: A, membershipId: fa.teacher.membershipId },
-        { studentId: fb.students[0]!.id, ttlMs: 60_000 },
-      ),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  it('타 학원 교사는 기기를 보거나 학생을 할당할 수 없고, 태블릿은 타 학원 학생을 받을 수 없다 (AUTH-01)', async () => {
+    const ta = await teacher(fa);
+    const tb = await teacher(fb);
+    const created = await ta.call('POST', '/api/v1/devices', {
+      name: '태블릿 3',
+      loginId: 'tab-a-3',
+      password: 'tablet-pass-3',
+    });
+    const deviceId = created.json().id as string;
+    expect((await tb.call('GET', '/api/v1/devices')).json().devices).toEqual([]);
+    expect(
+      (
+        await tb.call('POST', `/api/v1/devices/${deviceId}/assign`, {
+          studentId: fb.students[0]!.id,
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect((await tb.call('POST', `/api/v1/devices/${deviceId}/release`)).statusCode).toBe(404);
+    // A 교사가 B 학생을 A 기기에 할당 → 학생 404
+    expect(
+      (
+        await ta.call('POST', `/api/v1/devices/${deviceId}/assign`, {
+          studentId: fb.students[0]!.id,
+        })
+      ).statusCode,
+    ).toBe(404);
+    // 태블릿은 할당 명령을 내릴 수 없다
+    const tablet = new Client(app);
+    await tablet.call('POST', '/api/v1/auth/device-login', {
+      loginId: 'tab-a-3',
+      password: 'tablet-pass-3',
+    });
+    expect(
+      (
+        await tablet.call('POST', `/api/v1/devices/${deviceId}/assign`, {
+          studentId: fa.students[0]!.id,
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect((await tablet.call('GET', '/api/v1/devices')).statusCode).toBe(401);
   });
 });

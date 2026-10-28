@@ -1,11 +1,15 @@
 /**
  * 개발용 시드. chakchak_migrator로 실행한다(RLS 미적용). 여러 번 실행해도 같은 결과(멱등).
- * 가상 학원 2곳, 원장·강사 각 1명, 학원 A 학생 6명·학원 B 학생 2명, 오늘 수업 1건, 학생별 입장 토큰.
+ * 가상 학원 2곳, 원장·강사 각 1명, 학원 A 학생 6명·학원 B 학생 2명, 오늘 수업 1건, 태블릿 기기 계정.
  * 실제 학원·학생 데이터를 넣지 않는다.
  */
 import pg from 'pg';
+import { createHash, randomUUID } from 'node:crypto';
 import { hashPassword } from '../auth/password.js';
-import { generateToken } from '../auth/tokens.js';
+import { loadEnv, allowedOrigins } from '../config/env.js';
+import { ObjectStorage, objectKeyFor } from '../storage/s3.js';
+import { buildSamplePdf, SAMPLE_TEXTBOOK_PAGES } from '../dev/sample-pdf.js';
+import { assignBlockVersion } from './assign.js';
 
 const url = process.env.DATABASE_URL_MIGRATOR;
 if (!url) {
@@ -13,7 +17,6 @@ if (!url) {
   process.exit(1);
 }
 const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'chakchak-dev-1234';
-const STUDENT_TOKEN_TTL_DAYS = 30;
 
 const ACADEMY_A = 'a0000000-0000-4000-8000-000000000001';
 const ACADEMY_B = 'b0000000-0000-4000-8000-000000000002';
@@ -183,36 +186,111 @@ try {
     studentsB.map((s) => s.id),
   );
 
-  // --- 학생 입장 토큰: 이전 시드 토큰은 철회하고 새로 발급 ---
-  const tokens: { name: string; token: string }[] = [];
-  for (const s of [...studentsA, ...studentsB]) {
-    const academyId = studentsA.includes(s) ? ACADEMY_A : ACADEMY_B;
-    const issuer = academyId === ACADEMY_A ? teacherA : teacherB;
+  // --- 기기 계정 (ADR-006): 학원 A 태블릿 6대, 학원 B 1대. 비밀번호는 SEED_PASSWORD ---
+  async function device(academyId: string, name: string, loginId: string, creator: string) {
     await c.query(
-      `UPDATE student_access_sessions SET revoked_at = now() WHERE student_id = $1 AND revoked_at IS NULL AND device_id IS NULL`,
-      [s.id],
+      `INSERT INTO devices (academy_id, name, login_id, password_hash, created_by_membership_id)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (academy_id, name) DO UPDATE SET password_hash = EXCLUDED.password_hash, status = 'ACTIVE'`,
+      [academyId, name, loginId, passwordHash, creator],
     );
-    const { token, hash } = generateToken();
+  }
+  const deviceAccounts: string[] = [];
+  for (let i = 1; i <= 6; i++) {
+    await device(ACADEMY_A, `태블릿 ${i}`, `tablet-${i}`, teacherA);
+    deviceAccounts.push(`tablet-${i}`);
+  }
+  await device(ACADEMY_B, 'B 태블릿 1', 'tablet-b1', teacherB);
+
+  // --- 예시 교재 PDF (직접 제작, M1 크롭 작업실용). 실제 교재 원본은 넣지 않는다 ---
+  const SAMPLE_TITLE = '예시 교재 (직접 제작)';
+  const existingBook = await c.query<{ id: string }>(
+    `SELECT id FROM textbooks WHERE academy_id = $1 AND title = $2`,
+    [ACADEMY_A, SAMPLE_TITLE],
+  );
+  let sampleBookNote = '이미 있음';
+  if (!existingBook.rows[0]) {
+    const env = loadEnv();
+    const storage = new ObjectStorage(env);
+    await storage.ensureBucket(allowedOrigins(env));
+    const pdf = buildSamplePdf(SAMPLE_TEXTBOOK_PAGES);
+    const assetId = randomUUID();
+    const key = objectKeyFor(ACADEMY_A, 'TEXTBOOK_PDF', assetId, 'application/pdf');
+    await storage.put(key, pdf, 'application/pdf');
     await c.query(
-      `INSERT INTO student_access_sessions (academy_id, student_id, token_hash, expires_at, created_by_membership_id)
-       VALUES ($1, $2, $3, now() + ($4 || ' days')::interval, $5)`,
-      [academyId, s.id, hash, String(STUDENT_TOKEN_TTL_DAYS), issuer],
+      `INSERT INTO assets (id, academy_id, kind, object_key, mime, size_bytes, sha256, status, created_by_membership_id)
+       VALUES ($1, $2, 'TEXTBOOK_PDF', $3, 'application/pdf', $4, $5, 'READY', $6)`,
+      [
+        assetId,
+        ACADEMY_A,
+        key,
+        pdf.length,
+        createHash('sha256').update(pdf).digest('hex'),
+        teacherA,
+      ],
     );
-    tokens.push({ name: s.name, token });
+    const tb = await c.query<{ id: string }>(
+      `INSERT INTO textbooks (academy_id, title, grade, subject, created_by_membership_id)
+       VALUES ($1, $2, '중1', '수학', $3) RETURNING id`,
+      [ACADEMY_A, SAMPLE_TITLE, teacherA],
+    );
+    await c.query(
+      `INSERT INTO textbook_versions (academy_id, textbook_id, source_pdf_asset_id, version, page_count)
+       VALUES ($1, $2, $3, 1, $4)`,
+      [ACADEMY_A, tb.rows[0]!.id, assetId, SAMPLE_TEXTBOOK_PAGES.length],
+    );
+    sampleBookNote = '새로 등록 (3페이지)';
+  }
+
+  // --- 시드 배정 (08 M1: 계획 UI 없이 DB 시드로만). 학원 A의 최신 게시 블록을 아직 배정이 없는 학생에게 ---
+  const latestPublished = await c.query<{ id: string; title_snapshot: string }>(
+    `SELECT bv.id, bv.title_snapshot FROM block_versions bv JOIN block_templates bt ON bt.id = bv.template_id
+      WHERE bv.academy_id = $1 AND bv.status = 'PUBLISHED' AND bt.kind = 'SINGLE_PROBLEM'
+      ORDER BY bv.published_at DESC LIMIT 1`,
+    [ACADEMY_A],
+  );
+  let assignedCount = 0;
+  if (latestPublished.rows[0]) {
+    for (const s of studentsA) {
+      const has = await c.query(
+        `SELECT 1 FROM block_executions be JOIN session_students ss ON ss.id = be.session_student_id
+          WHERE ss.session_id = $1 AND ss.student_id = $2 LIMIT 1`,
+        [sessionA, s.id],
+      );
+      if (has.rowCount) continue;
+      await assignBlockVersion(c, {
+        academyId: ACADEMY_A,
+        sessionId: sessionA,
+        studentId: s.id,
+        blockVersionId: latestPublished.rows[0].id,
+      });
+      assignedCount++;
+    }
   }
 
   await c.query('COMMIT');
 
   console.log('\n시드 완료.');
+  console.log(`\n예시 교재: ${sampleBookNote}`);
+  if (latestPublished.rows[0]) {
+    console.log(
+      `오늘 수업 배정: "${latestPublished.rows[0].title_snapshot}" → 학생 ${assignedCount}명 새로 배정 (이미 배정된 학생은 유지)`,
+    );
+  } else {
+    console.log(
+      '오늘 수업 배정: 게시된 한 문제 블록이 없어 건너뜀. 교재함에서 크롭→정답→게시 후 pnpm db:seed를 다시 실행하면 배정된다.',
+    );
+  }
   console.log(`\n교사·원장 계정 (비밀번호: ${SEED_PASSWORD})`);
   console.log('  학원 A  director-a@chakchak.local / teacher-a@chakchak.local');
   console.log('  학원 B  director-b@chakchak.local / teacher-b@chakchak.local');
   console.log(`\n오늘 수업 ID (학원 A): ${sessionA}`);
+  console.log(`\n태블릿 기기 계정 (비밀번호: ${SEED_PASSWORD})`);
+  console.log(`  학원 A  ${deviceAccounts.join(', ')}`);
+  console.log('  학원 B  tablet-b1');
   console.log(
-    `\n학생 입장 토큰 (${STUDENT_TOKEN_TTL_DAYS}일 유효, 이전 미사용 시드 토큰은 철회됨)`,
+    '\n태블릿에서 기기 계정으로 로그인한 뒤, 강사 PC의 [태블릿] 화면에서 학생을 인/아웃한다.\n',
   );
-  for (const t of tokens) console.log(`  ${t.name.padEnd(6, ' ')} ${t.token}`);
-  console.log('\n이 토큰은 개발 시드 전용이다. 실제 운영에서는 강사가 화면에서 발급한다.\n');
 } catch (e) {
   await c.query('ROLLBACK');
   throw e;

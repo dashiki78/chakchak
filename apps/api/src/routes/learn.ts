@@ -1,0 +1,524 @@
+import type { FastifyInstance } from 'fastify';
+import type { PoolClient } from 'pg';
+import { z } from 'zod';
+import {
+  CompleteUnitRequest,
+  SelfCheckRequest,
+  TeacherReviewRequest,
+  type BlockKind,
+  type CurrentActivityResponse,
+  type SelfResult,
+  type TeacherResult,
+  type UnitAnswerResponse,
+  type UnitCommandResponse,
+  type UnitExecutionDto,
+  type UnitExecutionStatus,
+  type UnitKind,
+  type UnitPolicyDto,
+} from '@chakchak/contracts';
+import { InvalidTransition, isAnswerVisible, nextUnitStatus } from '@chakchak/domain';
+import { requireMember, requireStudent } from '../auth/plugin.js';
+import { tenantOf, type Principal } from '../auth/principal.js';
+import { ensureCurrentAttempt, createAttempt } from '../db/attempts.js';
+import { withTenantTx } from '../db/tenant.js';
+import { AppError, errors } from '../errors.js';
+import { audit } from '../lib/audit.js';
+import { learningEvent } from '../lib/events.js';
+import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
+import { loadOps } from '../ink/ops.js';
+
+const execParam = z.object({ executionId: z.uuid() });
+
+// ---------------------------------------------------------------------------
+// 조회
+// ---------------------------------------------------------------------------
+
+interface UnitRow {
+  id: string;
+  status: UnitExecutionStatus;
+  teacher_result: TeacherResult;
+  revision: string;
+  current_attempt_id: string | null;
+  block_execution_id: string;
+  block_execution_status: string;
+  session_id: string;
+  session_student_id: string;
+  student_id: string;
+  label: string;
+  unit_kind: UnitKind;
+  logical_width: number;
+  logical_height: number;
+  background_asset_id: string | null;
+  answer_mode: 'HANDWRITTEN' | 'TEACHER_DIRECT';
+  progression_policy: UnitPolicyDto['progression'];
+  wrong_policy: UnitPolicyDto['wrong'];
+  teacher_check_rule: UnitPolicyDto['teacherCheck'];
+  ak_status: string | null;
+  answer_version: string | null;
+  answer_doc_id: string | null;
+}
+
+const UNIT_SQL = `
+  SELECT ue.id, ue.status, ue.teacher_result, ue.revision, ue.current_attempt_id, ue.block_execution_id,
+         be.status AS block_execution_status, ss.session_id, ss.id AS session_student_id, ss.student_id,
+         bu.label, bu.unit_kind, bu.logical_width, bu.logical_height, bu.background_asset_id, bu.answer_mode,
+         pb.progression_policy, pb.wrong_policy, pb.teacher_check_rule,
+         ak.status AS ak_status, ak.answer_version, ak.ink_document_id AS answer_doc_id
+    FROM unit_executions ue
+    JOIN block_executions be ON be.id = ue.block_execution_id
+    JOIN plan_blocks pb ON pb.id = be.plan_block_id
+    JOIN session_students ss ON ss.id = be.session_student_id
+    JOIN block_units bu ON bu.id = ue.block_unit_id
+    LEFT JOIN answer_keys ak ON ak.unit_id = bu.id
+   WHERE ue.id = $1`;
+
+async function loadUnit(c: PoolClient, executionId: string, lock = false): Promise<UnitRow | null> {
+  const r = await c.query<UnitRow>(lock ? `${UNIT_SQL} FOR UPDATE OF ue` : UNIT_SQL, [executionId]);
+  return r.rows[0] ?? null;
+}
+
+/** 수행 DTO. 현재 시도가 없거나 문서가 없으면 만들어 붙인다(이전 시드 보정). */
+async function unitDto(c: PoolClient, academyId: string, row: UnitRow): Promise<UnitExecutionDto> {
+  const refs = await ensureCurrentAttempt(c, {
+    academyId,
+    unitExecutionId: row.id,
+    studentId: row.student_id,
+    logicalWidth: row.logical_width,
+    logicalHeight: row.logical_height,
+    backgroundAssetId: row.background_asset_id,
+  });
+  const a = await c.query<{
+    self_result: SelfResult | null;
+    completion_requested_at: Date | null;
+    answer_revealed_at: Date | null;
+    prev: string;
+  }>(
+    `SELECT self_result, completion_requested_at, answer_revealed_at,
+            (SELECT count(*) FROM attempts x WHERE x.unit_execution_id = $2 AND x.id <> $1) AS prev
+       FROM attempts WHERE id = $1`,
+    [refs.attemptId, row.id],
+  );
+  const at = a.rows[0]!;
+  return {
+    executionId: row.id,
+    label: row.label,
+    unitKind: row.unit_kind,
+    logicalWidth: row.logical_width,
+    logicalHeight: row.logical_height,
+    backgroundAssetId: row.background_asset_id,
+    status: row.status,
+    teacherResult: row.teacher_result,
+    revision: Number(row.revision),
+    policy: {
+      progression: row.progression_policy,
+      wrong: row.wrong_policy,
+      teacherCheck: row.teacher_check_rule,
+    },
+    attempt: {
+      id: refs.attemptId,
+      attemptNo: refs.attemptNo,
+      inkDocumentId: refs.inkDocumentId,
+      layerId: refs.layerId,
+      selfResult: at.self_result,
+      completionRequestedAt: at.completion_requested_at?.toISOString() ?? null,
+      answerRevealedAt: at.answer_revealed_at?.toISOString() ?? null,
+    },
+    previousAttempts: Number(at.prev),
+  };
+}
+
+export async function loadCurrentActivity(
+  c: PoolClient,
+  academyId: string,
+  studentId: string,
+): Promise<CurrentActivityResponse> {
+  const s = await c.query<{
+    session_student_id: string;
+    session_id: string;
+    local_date: string;
+    status: 'SCHEDULED' | 'LIVE' | 'ENDED';
+  }>(
+    `SELECT ss.id AS session_student_id, ls.id AS session_id, ls.local_date::text AS local_date, ls.status
+       FROM session_students ss JOIN lesson_sessions ls ON ls.id = ss.session_id
+      WHERE ss.student_id = $1 AND ls.status <> 'ENDED'
+      ORDER BY ls.local_date DESC, ls.starts_at DESC LIMIT 1`,
+    [studentId],
+  );
+  const sess = s.rows[0];
+  if (!sess) return { session: null, activity: null, outline: [] };
+
+  const blocks = await c.query<{ id: string; status: string; title: string; kind: BlockKind }>(
+    `SELECT be.id, be.status, bv.title_snapshot AS title, bt.kind
+       FROM block_executions be
+       JOIN plan_blocks pb ON pb.id = be.plan_block_id
+       JOIN block_versions bv ON bv.id = be.block_version_id
+       JOIN block_templates bt ON bt.id = bv.template_id
+      WHERE be.session_student_id = $1 ORDER BY pb.ordinal`,
+    [sess.session_student_id],
+  );
+  const outline = blocks.rows.map((b) => ({
+    blockExecutionId: b.id,
+    blockKind: b.kind,
+    blockTitle: b.title,
+    status: b.status,
+  }));
+  const session = { id: sess.session_id, localDate: sess.local_date, status: sess.status };
+  const idx = blocks.rows.findIndex((b) => b.status !== 'COMPLETED');
+  if (idx < 0) return { session, activity: null, outline };
+  const cur = blocks.rows[idx]!;
+  const u = await c.query<{ id: string }>(
+    `SELECT ue.id FROM unit_executions ue JOIN block_units bu ON bu.id = ue.block_unit_id
+      WHERE ue.block_execution_id = $1 AND ue.status <> 'COMPLETED' ORDER BY bu.ordinal LIMIT 1`,
+    [cur.id],
+  );
+  const unitId = u.rows[0]?.id;
+  if (!unitId) return { session, activity: null, outline };
+  const row = (await loadUnit(c, unitId))!;
+  return {
+    session,
+    outline,
+    activity: {
+      blockExecutionId: cur.id,
+      blockKind: cur.kind,
+      blockTitle: cur.title,
+      unit: await unitDto(c, academyId, row),
+      position: { index: idx, total: blocks.rows.length },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 명령 공통
+// ---------------------------------------------------------------------------
+
+function assertRevision(row: UnitRow, expected: number) {
+  if (Number(row.revision) !== expected) {
+    throw new AppError('REVISION_CONFLICT', '상태가 바뀌었습니다. 화면을 다시 불러와 주세요.', {
+      details: { currentRevision: Number(row.revision), status: row.status },
+    });
+  }
+}
+
+function policyOf(row: UnitRow) {
+  return {
+    progression: row.progression_policy,
+    wrong: row.wrong_policy,
+    teacherCheck: row.teacher_check_rule,
+  };
+}
+
+function toAppError(e: unknown): never {
+  if (e instanceof InvalidTransition) throw new AppError('INVALID_TRANSITION', e.message);
+  throw e;
+}
+
+/** 상태 갱신 + 블록 완료 판정. 돌려주는 값은 블록이 이번에 완료됐는지. */
+async function applyStatus(
+  c: PoolClient,
+  row: UnitRow,
+  next: { status: UnitExecutionStatus; teacherResult?: TeacherResult },
+): Promise<boolean> {
+  await c.query(
+    `UPDATE unit_executions
+        SET status = $2,
+            teacher_result = COALESCE($3, teacher_result),
+            started_at = COALESCE(started_at, CASE WHEN $2 <> 'READY' THEN now() END),
+            completed_at = CASE WHEN $2 = 'COMPLETED' THEN COALESCE(completed_at, now()) ELSE NULL END,
+            revision = revision + 1
+      WHERE id = $1`,
+    [row.id, next.status, next.teacherResult ?? null],
+  );
+  if (row.block_execution_status === 'NOT_STARTED') {
+    await c.query(
+      `UPDATE block_executions SET status = 'ACTIVE', started_at = COALESCE(started_at, now()), revision = revision + 1 WHERE id = $1 AND status = 'NOT_STARTED'`,
+      [row.block_execution_id],
+    );
+  }
+  if (next.status !== 'COMPLETED') return false;
+  const remaining = await c.query(
+    `SELECT 1 FROM unit_executions WHERE block_execution_id = $1 AND status <> 'COMPLETED' LIMIT 1`,
+    [row.block_execution_id],
+  );
+  if (remaining.rowCount) return false;
+  await c.query(
+    `UPDATE block_executions SET status = 'COMPLETED', completed_at = COALESCE(completed_at, now()), revision = revision + 1 WHERE id = $1`,
+    [row.block_execution_id],
+  );
+  return true;
+}
+
+async function newAttemptIfNeeded(
+  c: PoolClient,
+  academyId: string,
+  row: UnitRow,
+  copy: boolean,
+): Promise<void> {
+  const cur = await c.query<{ attempt_no: number; ink_document_id: string | null }>(
+    `SELECT attempt_no, ink_document_id FROM attempts WHERE id = $1`,
+    [row.current_attempt_id],
+  );
+  const prev = cur.rows[0];
+  await createAttempt(c, {
+    academyId,
+    unitExecutionId: row.id,
+    studentId: row.student_id,
+    attemptNo: (prev?.attempt_no ?? 0) + 1,
+    logicalWidth: row.logical_width,
+    logicalHeight: row.logical_height,
+    backgroundAssetId: row.background_asset_id,
+    copyFromDocumentId: copy ? (prev?.ink_document_id ?? null) : null,
+  });
+}
+
+function scopeOf(p: Exclude<Principal, { kind: 'DEVICE' }>) {
+  return p.kind === 'MEMBER'
+    ? { academyId: p.academyId, actorKind: 'MEMBER' as const, actorId: p.membershipId }
+    : { academyId: p.academyId, actorKind: 'STUDENT' as const, actorId: p.studentId };
+}
+
+// ---------------------------------------------------------------------------
+// 라우트
+// ---------------------------------------------------------------------------
+
+export async function learnRoutes(app: FastifyInstance): Promise<void> {
+  /**
+   * 학생의 현재 활동. 규칙: 종료되지 않은 가장 최근 수업에서, 계획 순서상 첫 미완료 블록의 첫 미완료 단위.
+   * 자신의 시도·필기 문서 포인터를 포함하고, 정답 ID·원본 PDF·다른 학생 정보는 포함하지 않는다.
+   */
+  app.get('/api/v1/me/current-activity', async (req) => {
+    const p = requireStudent(req);
+    return withTenantTx(app.pool, tenantOf(p), (c) =>
+      loadCurrentActivity(c, p.academyId, p.studentId),
+    );
+  });
+
+  /** 학생이 자신의 단위 수행 하나를 다시 읽는다 (명령 후 갱신용). 타 학생 것은 404. */
+  app.get('/api/v1/units/:executionId', async (req) => {
+    const principal = req.principal;
+    if (!principal || principal.kind === 'DEVICE') throw errors.unauthenticated();
+    const { executionId } = execParam.parse(req.params);
+    return withTenantTx(app.pool, tenantOf(principal), async (c) => {
+      const row = await loadUnit(c, executionId);
+      if (!row || (principal.kind === 'STUDENT' && row.student_id !== principal.studentId))
+        throw errors.notFound('문제를 찾을 수 없습니다.');
+      return { unit: await unitDto(c, principal.academyId, row) };
+    });
+  });
+
+  /**
+   * ‘다 풀었어요’ (02 §4): 서버 필기 워터마크(ink latest_seq)가 클라이언트가 ACK 받은 값과 같아야 한다.
+   * 다르면 미전송 획이 있거나 다른 기기에서 쓴 것이므로 409로 돌려보낸다.
+   */
+  app.post('/api/v1/units/:executionId/complete', async (req, reply) => {
+    const p = requireStudent(req);
+    const { executionId } = execParam.parse(req.params);
+    const body = CompleteUnitRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'unit.complete', { executionId, ...body }, async () => {
+        const row = await loadUnit(c, executionId, true);
+        if (!row || row.student_id !== p.studentId)
+          throw errors.notFound('문제를 찾을 수 없습니다.');
+        assertRevision(row, body.expectedRevision);
+        const refs = await ensureCurrentAttempt(c, {
+          academyId: p.academyId,
+          unitExecutionId: row.id,
+          studentId: p.studentId,
+          logicalWidth: row.logical_width,
+          logicalHeight: row.logical_height,
+          backgroundAssetId: row.background_asset_id,
+        });
+        const d = await c.query<{ latest_seq: string }>(
+          `SELECT latest_seq FROM ink_documents WHERE id = $1`,
+          [refs.inkDocumentId],
+        );
+        const serverSeq = Number(d.rows[0]!.latest_seq);
+        if (serverSeq !== body.inkLatestSeq) {
+          throw new AppError(
+            'REVISION_CONFLICT',
+            serverSeq > body.inkLatestSeq
+              ? '다른 기기에서 쓴 필기가 있습니다. 화면을 다시 불러온 뒤 눌러 주세요.'
+              : '필기가 아직 모두 저장되지 않았습니다. 저장이 끝나면 다시 눌러 주세요.',
+            {
+              details: { serverSeq, clientSeq: body.inkLatestSeq },
+              retryable: serverSeq < body.inkLatestSeq,
+            },
+          );
+        }
+        let next;
+        try {
+          next = nextUnitStatus(row.status, policyOf(row), { type: 'COMPLETE_REQUEST' });
+        } catch (e) {
+          toAppError(e);
+        }
+        if (row.status !== 'SELF_CHECK') {
+          await applyStatus(c, row, next!);
+          await c.query(
+            `UPDATE attempts SET completion_requested_at = COALESCE(completion_requested_at, now()) WHERE id = $1`,
+            [refs.attemptId],
+          );
+          await learningEvent(c, {
+            academyId: p.academyId,
+            sessionId: row.session_id,
+            studentId: p.studentId,
+            actorKind: 'STUDENT',
+            actorId: p.studentId,
+            type: 'unit.complete_requested',
+            payload: { unitExecutionId: row.id, attemptNo: refs.attemptNo, inkSeq: serverSeq },
+          });
+        }
+        const fresh = (await loadUnit(c, executionId))!;
+        const body2: UnitCommandResponse = {
+          unit: await unitDto(c, p.academyId, fresh),
+          blockCompleted: false,
+        };
+        return { status: 200, body: body2 };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
+  /** 자가채점 (GRADE-02: self_result는 강사 판정과 다른 필드). 틀리면 정책에 따라 새 시도 또는 강사 확인 대기. */
+  app.post('/api/v1/units/:executionId/self-check', async (req, reply) => {
+    const p = requireStudent(req);
+    const { executionId } = execParam.parse(req.params);
+    const body = SelfCheckRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'unit.selfCheck', { executionId, ...body }, async () => {
+        const row = await loadUnit(c, executionId, true);
+        if (!row || row.student_id !== p.studentId)
+          throw errors.notFound('문제를 찾을 수 없습니다.');
+        assertRevision(row, body.expectedRevision);
+        let next;
+        try {
+          next = nextUnitStatus(row.status, policyOf(row), {
+            type: 'SELF_CHECK',
+            result: body.result,
+          });
+        } catch (e) {
+          toAppError(e);
+        }
+        await c.query(
+          `UPDATE attempts SET self_result = $2, self_checked_at = now() WHERE id = $1`,
+          [row.current_attempt_id, body.result],
+        );
+        const blockCompleted = await applyStatus(c, row, next!);
+        if (next!.newAttempt)
+          await newAttemptIfNeeded(c, p.academyId, row, body.revise === 'CONTINUE');
+        await learningEvent(c, {
+          academyId: p.academyId,
+          sessionId: row.session_id,
+          studentId: p.studentId,
+          actorKind: 'STUDENT',
+          actorId: p.studentId,
+          type: 'unit.self_checked',
+          payload: { unitExecutionId: row.id, result: body.result, next: next!.status },
+        });
+        const fresh = (await loadUnit(c, executionId))!;
+        const out: UnitCommandResponse = {
+          unit: await unitDto(c, p.academyId, fresh),
+          blockCompleted,
+        };
+        return { status: 200, body: out };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
+  /** 강사 판정 (학생은 호출 불가). teacher_result는 자가채점과 별도 필드에 남는다. */
+  app.post('/api/v1/units/:executionId/review', async (req, reply) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const { executionId } = execParam.parse(req.params);
+    const body = TeacherReviewRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'unit.review', { executionId, ...body }, async () => {
+        const row = await loadUnit(c, executionId, true);
+        if (!row) throw errors.notFound('수행을 찾을 수 없습니다.');
+        assertRevision(row, body.expectedRevision);
+        let next;
+        try {
+          next = nextUnitStatus(row.status, policyOf(row), {
+            type: 'TEACHER_REVIEW',
+            result: body.result,
+          });
+        } catch (e) {
+          toAppError(e);
+        }
+        await c.query(`UPDATE attempts SET teacher_result = $2 WHERE id = $1`, [
+          row.current_attempt_id,
+          body.result,
+        ]);
+        const blockCompleted = await applyStatus(c, row, next!);
+        if (next!.newAttempt) await newAttemptIfNeeded(c, p.academyId, row, true);
+        await audit(c, {
+          academyId: p.academyId,
+          actorKind: 'MEMBER',
+          actorId: p.membershipId,
+          action: 'unit.review',
+          targetType: 'unit_execution',
+          targetId: row.id,
+          payload: { result: body.result, next: next!.status },
+        });
+        await learningEvent(c, {
+          academyId: p.academyId,
+          sessionId: row.session_id,
+          studentId: row.student_id,
+          actorKind: 'MEMBER',
+          actorId: p.membershipId,
+          type: 'unit.reviewed',
+          payload: { unitExecutionId: row.id, result: body.result, next: next!.status },
+        });
+        const fresh = (await loadUnit(c, executionId))!;
+        const out: UnitCommandResponse = {
+          unit: await unitDto(c, p.academyId, fresh),
+          blockCompleted,
+        };
+        return { status: 200, body: out };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
+  /**
+   * GRADE-01: 채점 가능 상태(SELF_CHECK 이후)에서만 해당 단위의 정답을 돌려준다.
+   * 학생은 자신의 수행만(AUTH-02, 타인 것은 NOT_FOUND). 교사는 학원 내 어떤 수행이든 열람 가능.
+   */
+  app.get('/api/v1/units/:executionId/answer', async (req) => {
+    const principal = req.principal;
+    if (!principal || principal.kind === 'DEVICE') throw errors.unauthenticated();
+    const { executionId } = execParam.parse(req.params);
+    return withTenantTx(app.pool, tenantOf(principal), async (c): Promise<UnitAnswerResponse> => {
+      const row = await loadUnit(c, executionId);
+      if (!row || (principal.kind === 'STUDENT' && row.student_id !== principal.studentId)) {
+        throw errors.notFound('문제를 찾을 수 없습니다.');
+      }
+      if (principal.kind === 'STUDENT' && !isAnswerVisible(row.status)) {
+        throw new AppError('ANSWER_NOT_AVAILABLE', '풀이를 마친 뒤에 정답을 볼 수 있습니다.');
+      }
+      if (row.ak_status !== 'FIXED' || row.answer_version === null || !row.answer_doc_id) {
+        throw new AppError('ANSWER_NOT_AVAILABLE', '이 문제의 정답은 강사가 직접 확인합니다.');
+      }
+      const answerVersion = Number(row.answer_version);
+      const ops = await loadOps(c, row.answer_doc_id, { uptoSeq: answerVersion });
+      let revealedAt = new Date();
+      if (principal.kind === 'STUDENT' && row.current_attempt_id) {
+        const a = await c.query<{ answer_revealed_at: Date }>(
+          `UPDATE attempts SET answer_revealed_at = COALESCE(answer_revealed_at, now()) WHERE id = $1 RETURNING answer_revealed_at`,
+          [row.current_attempt_id],
+        );
+        revealedAt = a.rows[0]?.answer_revealed_at ?? revealedAt;
+      }
+      return {
+        unitExecutionId: executionId,
+        answerVersion,
+        answerMode: row.answer_mode,
+        logicalWidth: row.logical_width,
+        logicalHeight: row.logical_height,
+        operations: ops,
+        revealedAt: revealedAt.toISOString(),
+      };
+    });
+  });
+}

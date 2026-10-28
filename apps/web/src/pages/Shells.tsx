@@ -1,5 +1,8 @@
+import { useEffect } from 'react';
 import { NavLink, Navigate, Outlet } from 'react-router';
 import { useAuth, type Principal } from '../auth/AuthProvider';
+
+const DEVICE_POLL_MS = 4000;
 
 function Gate({
   allow,
@@ -36,11 +39,12 @@ export function MemberShell() {
             {principal?.kind === 'MEMBER' && principal.role === 'DIRECTOR' && (
               <NavLink to="/director/live">원장 관제</NavLink>
             )}
+            <NavLink to="/teacher/devices">태블릿 · 학생 인/아웃</NavLink>
             <NavLink to="/teacher/materials">PDF 교재함</NavLink>
             <NavLink to="/teacher/blocks">블록 보관함</NavLink>
           </nav>
           <div className="who">
-            {principal?.displayName}
+            {principal?.kind === 'MEMBER' ? principal.displayName : ''}
             <br />
             <button onClick={() => void logout()}>로그아웃</button>
           </div>
@@ -53,17 +57,55 @@ export function MemberShell() {
   );
 }
 
+/**
+ * 태블릿 셸. 기기 계정 세션이 있으면 들어온다. 몇 초마다 서버의 현재 할당을 확인해
+ * 학생 인(STUDENT) ↔ 아웃(DEVICE)을 화면에 반영한다. 학생은 로그아웃 버튼이 없다.
+ */
 export function StudentShell() {
-  const { principal } = useAuth();
+  const { principal, refresh, logout } = useAuth();
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      void refresh().catch(() => undefined);
+    }, DEVICE_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [refresh]);
   return (
-    <Gate allow={(p) => p.kind === 'STUDENT'}>
-      <div className="student-shell">
-        <div className="topbar">
-          <strong>{principal?.displayName}</strong>
-          {/* 저장 상태 배지는 필기 문서가 열렸을 때만 표시한다(M2). ACK 전에 '서버 저장됨'을 보이지 않는다. */}
+    <Gate allow={(p) => p.kind === 'STUDENT' || p.kind === 'DEVICE'}>
+      {principal?.kind === 'DEVICE' ? (
+        <div className="student-shell waiting">
+          <div className="topbar">
+            <span className="muted small">{principal.deviceName}</span>
+          </div>
+          <section className="panel waiting-panel">
+            <div className="brand" style={{ justifyContent: 'center' }}>
+              <span className="mark">착</span>
+              <span>
+                착착<small>CHAKCHAK</small>
+              </span>
+            </div>
+            <h1>{principal.deviceName}</h1>
+            <p className="muted">
+              선생님이 이 태블릿에 학생을 지정하면 수업 화면이 자동으로 열립니다.
+            </p>
+            <p className="muted small">
+              기기 계정으로 로그인되어 있습니다. 이 화면은 그대로 두세요.
+            </p>
+            <button className="small-link" onClick={() => void logout()}>
+              이 태블릿 로그아웃
+            </button>
+          </section>
         </div>
-        <Outlet />
-      </div>
+      ) : (
+        <div className="student-shell">
+          <div className="topbar">
+            <strong>{principal?.kind === 'STUDENT' ? principal.displayName : ''}</strong>
+            <span className="muted small">
+              {principal?.kind === 'STUDENT' ? principal.deviceName : ''}
+            </span>
+          </div>
+          <Outlet />
+        </div>
+      )}
     </Gate>
   );
 }

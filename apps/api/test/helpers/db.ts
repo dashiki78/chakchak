@@ -38,7 +38,7 @@ export async function purgeAcademies(admin: pg.Pool, academyIds: string[]): Prom
     'class_enrollments',
     'class_teachers',
     'classes',
-    'student_access_sessions',
+    'device_assignments',
     'students',
   ];
   const client = await admin.connect();
@@ -50,6 +50,11 @@ export async function purgeAcademies(admin: pg.Pool, academyIds: string[]): Prom
     );
     for (const t of tables)
       await client.query(`DELETE FROM ${t} WHERE academy_id = ANY($1)`, [academyIds]);
+    await client.query(
+      'DELETE FROM device_sessions WHERE device_id IN (SELECT id FROM devices WHERE academy_id = ANY($1))',
+      [academyIds],
+    );
+    await client.query('DELETE FROM devices WHERE academy_id = ANY($1)', [academyIds]);
     await client.query(
       'DELETE FROM auth_sessions WHERE membership_id IN (SELECT id FROM memberships WHERE academy_id = ANY($1))',
       [academyIds],
