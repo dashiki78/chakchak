@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import type {
+  BlockCommandResponse,
   BlockListItemDto,
   PastPlanDto,
   PlanBlockDto,
@@ -259,6 +260,23 @@ export function SessionPlanPage() {
         return;
       const s = await api<SessionDto>('POST', `/sessions/${sessionId}/${kind}`);
       setSession(s);
+    });
+
+  /** 개념 설명 시작/끝, 동영상 강사 완료 (02 §3). 수행 revision으로 경쟁 변경을 막는다. */
+  const blockCommand = (b: DraftBlock, cmd: 'start' | 'complete') =>
+    run(`${cmd}:${b.key}`, async () => {
+      if (!b.execution || !plan) return;
+      const cur = await api<StudentPlanDto>('GET', `/plans/${plan.id}`);
+      const fresh = cur.blocks.find((x) => x.id === b.id)?.execution;
+      if (!fresh) throw new Error('수행 정보를 찾을 수 없습니다. 화면을 다시 불러오세요.');
+      await api<BlockCommandResponse>(
+        'POST',
+        `/block-executions/${fresh.id}/${cmd}`,
+        { expectedRevision: fresh.revision },
+        { idempotencyKey: crypto.randomUUID() },
+      );
+      await loadPlan(plan.id);
+      await loadSession();
     });
 
   // ---- 항목 편집 ----
@@ -540,6 +558,29 @@ export function SessionPlanPage() {
                         </span>
                       )}
                       {b.locked && <span className="badge warn">잠김 · 시작한 항목</span>}
+                      {editable &&
+                        b.execution &&
+                        b.execution.status !== 'COMPLETED' &&
+                        (b.kind === 'CONCEPT' || b.kind === 'VIDEO') && (
+                          <span className="row block-cmds">
+                            {b.kind === 'CONCEPT' && b.execution.status === 'NOT_STARTED' && (
+                              <button
+                                className="small-cmd"
+                                disabled={busy !== null}
+                                onClick={() => void blockCommand(b, 'start')}
+                              >
+                                설명 시작
+                              </button>
+                            )}
+                            <button
+                              className="small-cmd primary"
+                              disabled={busy !== null}
+                              onClick={() => void blockCommand(b, 'complete')}
+                            >
+                              {b.kind === 'CONCEPT' ? '설명 끝 · 다음으로' : '다 본 것으로 처리'}
+                            </button>
+                          </span>
+                        )}
                     </div>
                     <div className="row small controls">
                       <label>

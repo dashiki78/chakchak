@@ -3,7 +3,10 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import {
   BlockListQuery,
+  ConceptConfig,
+  CreateBlockRequest,
   CropBlockRequest,
+  VideoConfig,
   PublishBlockRequest,
   SetUnitAnswerRequest,
   UpdateDraftRequest,
@@ -49,6 +52,7 @@ interface VersionRow {
   published_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  config: Record<string, unknown>;
 }
 
 interface UnitRow {
@@ -120,7 +124,7 @@ export async function loadBlockVersion(
 ): Promise<BlockVersionDto | null> {
   const v = await client.query<VersionRow>(
     `SELECT bv.id, bv.template_id, bt.kind, bv.title_snapshot, bv.version, bv.status, bv.revision,
-            bv.published_at, bv.created_at, bv.updated_at
+            bv.published_at, bv.created_at, bv.updated_at, bv.config
        FROM block_versions bv JOIN block_templates bt ON bt.id = bv.template_id
       WHERE bv.id = $1`,
     [versionId],
@@ -155,6 +159,7 @@ export async function loadBlockVersion(
     publishedAt: row.published_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
+    config: row.config ?? {},
     source: s
       ? {
           problemSourceId: s.problem_source_id,
@@ -202,9 +207,12 @@ async function lockDraft(client: PoolClient, versionId: string) {
     status: BlockVersionStatus;
     revision: string;
     template_id: string;
-  }>(`SELECT status, revision, template_id FROM block_versions WHERE id = $1 FOR UPDATE`, [
-    versionId,
-  ]);
+    kind: BlockKind;
+  }>(
+    `SELECT bv.status, bv.revision, bv.template_id, bt.kind FROM block_versions bv
+       JOIN block_templates bt ON bt.id = bv.template_id WHERE bv.id = $1 FOR UPDATE OF bv`,
+    [versionId],
+  );
   const row = r.rows[0];
   if (!row) throw errors.notFound('블록을 찾을 수 없습니다.');
   return { ...row, revision: Number(row.revision) };
@@ -222,11 +230,101 @@ function assertRevision(current: number, expected: number) {
   }
 }
 
+/** 종류별 설정 검사. 한 문제 블록은 설정을 바꾸지 않는다. */
+function parseConfig(kind: BlockKind, raw: unknown): Record<string, unknown> {
+  if (kind === 'CONCEPT') return ConceptConfig.parse(raw);
+  if (kind === 'VIDEO') return VideoConfig.parse(raw);
+  throw errors.validation({ kind }, '이 종류의 블록은 설정을 직접 바꿀 수 없습니다.');
+}
+
+/** 게시 전 종류별 필수값 검사 (02 §2 '필수 정답과 단위 구성 검증'). */
+async function assertPublishable(
+  client: PoolClient,
+  kind: BlockKind,
+  versionId: string,
+  config: Record<string, unknown>,
+): Promise<void> {
+  if (kind === 'CONCEPT') return;
+  if (kind === 'VIDEO') {
+    const v = VideoConfig.parse(config);
+    if (!v.source)
+      throw new AppError(
+        'INVALID_TRANSITION',
+        '영상이 없습니다. 영상 파일을 올리거나 YouTube 주소를 넣어 주세요.',
+      );
+    if (v.source.type === 'ASSET') {
+      const a = await client.query<{ status: AssetStatus }>(
+        `SELECT status FROM assets WHERE id = $1 AND kind = 'VIDEO'`,
+        [v.source.assetId],
+      );
+      if (!a.rows[0]) throw errors.notFound('영상 파일을 찾을 수 없습니다.');
+      if (a.rows[0].status !== 'READY')
+        throw new AppError('FILE_NOT_READY', '영상 업로드가 아직 끝나지 않았습니다.');
+    }
+    return;
+  }
+  const units = await loadUnits(client, versionId);
+  if (units.length === 0)
+    throw new AppError('INVALID_TRANSITION', '문항이 없는 블록은 게시할 수 없습니다.');
+  const missing = units.filter((u) => u.answerMode === 'HANDWRITTEN' && !u.answer.hasStrokes);
+  if (missing.length) {
+    throw new AppError(
+      'INVALID_TRANSITION',
+      '정답이 없는 문항이 있습니다. 정답을 쓰거나 "강사 직접 확인"으로 바꿔 주세요.',
+      { details: { missingAnswerUnitIds: missing.map((u) => u.id) } },
+    );
+  }
+  for (const u of units) {
+    if (!u.answer.inkDocumentId) continue;
+    const d = await client.query<{ latest_seq: string }>(
+      `SELECT latest_seq FROM ink_documents WHERE id = $1 FOR UPDATE`,
+      [u.answer.inkDocumentId],
+    );
+    await client.query(
+      `UPDATE answer_keys SET status = 'FIXED', answer_version = $2 WHERE unit_id = $1`,
+      [u.id, Number(d.rows[0]!.latest_seq)],
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 라우트
 // ---------------------------------------------------------------------------
 
 export async function blockRoutes(app: FastifyInstance): Promise<void> {
+  /** 개념 설명·동영상 블록 초안 (M3-2). 단위 없이 config만 가진다. */
+  app.post('/api/v1/blocks', async (req, reply) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const body = CreateBlockRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scope(p), key, 'block.create', body, async () => {
+        const bt = await c.query<{ id: string }>(
+          `INSERT INTO block_templates (academy_id, kind, title, created_by_membership_id)
+           VALUES ($1, $2, $3, $4) RETURNING id`,
+          [p.academyId, body.kind, body.title, p.membershipId],
+        );
+        const bv = await c.query<{ id: string }>(
+          `INSERT INTO block_versions (academy_id, template_id, version, title_snapshot, config, created_by_membership_id)
+           VALUES ($1, $2, 1, $3, $4, $5) RETURNING id`,
+          [p.academyId, bt.rows[0]!.id, body.title, JSON.stringify(body.config), p.membershipId],
+        );
+        await audit(c, {
+          academyId: p.academyId,
+          actorKind: 'MEMBER',
+          actorId: p.membershipId,
+          action: 'block.create',
+          targetType: 'block_version',
+          targetId: bv.rows[0]!.id,
+          afterRevision: 0,
+          payload: { kind: body.kind },
+        });
+        return { status: 201, body: (await loadBlockVersion(c, bv.rows[0]!.id))! };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
   /** 06 §3 크롭 → 한 문제 블록 초안. problem_source·template·version·unit·answer_key·ink 문서를 한 트랜잭션에 만든다. */
   app.post('/api/v1/blocks/crops', async (req, reply) => {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
@@ -444,7 +542,7 @@ export async function blockRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
-  /** 초안 제목 변경 */
+  /** 초안 제목·설정 변경 */
   app.patch('/api/v1/block-versions/:id', async (req) => {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
     const { id } = idParam.parse(req.params);
@@ -457,14 +555,33 @@ export async function blockRoutes(app: FastifyInstance): Promise<void> {
           '게시된 블록은 수정할 수 없습니다. 새 버전을 만드세요.',
         );
       assertRevision(cur.revision, body.expectedRevision);
-      await c.query(
-        `UPDATE block_versions SET title_snapshot = $2, revision = revision + 1 WHERE id = $1`,
-        [id, body.title],
-      );
-      await c.query(`UPDATE block_templates SET title = $2 WHERE id = $1`, [
-        cur.template_id,
-        body.title,
-      ]);
+      if (body.title !== undefined) {
+        await c.query(`UPDATE block_versions SET title_snapshot = $2 WHERE id = $1`, [
+          id,
+          body.title,
+        ]);
+        await c.query(`UPDATE block_templates SET title = $2 WHERE id = $1`, [
+          cur.template_id,
+          body.title,
+        ]);
+      }
+      if (body.config !== undefined) {
+        const config = parseConfig(cur.kind, body.config);
+        if (cur.kind === 'VIDEO') {
+          const v = VideoConfig.parse(config);
+          if (v.source?.type === 'ASSET') {
+            const a = await c.query(`SELECT 1 FROM assets WHERE id = $1 AND kind = 'VIDEO'`, [
+              v.source.assetId,
+            ]);
+            if (!a.rowCount) throw errors.notFound('영상 파일을 찾을 수 없습니다.');
+          }
+        }
+        await c.query(`UPDATE block_versions SET config = $2 WHERE id = $1`, [
+          id,
+          JSON.stringify(config),
+        ]);
+      }
+      await c.query(`UPDATE block_versions SET revision = revision + 1 WHERE id = $1`, [id]);
       return (await loadBlockVersion(c, id))!;
     });
   });
@@ -517,6 +634,7 @@ export async function blockRoutes(app: FastifyInstance): Promise<void> {
   /**
    * 게시 (BLK-01): 손글씨 정답 모드인데 획이 없는 문항이 있으면 차단. '강사 직접 확인' 문항은 예외.
    * 게시 시 answer_keys.answer_version = ink 문서 latest_seq로 고정하고 교재 버전을 불변 처리한다.
+   * 개념 설명은 제한 없음, 동영상은 소스(READY 파일 또는 YouTube ID)가 있어야 한다.
    */
   app.post('/api/v1/block-versions/:id/publish', async (req, reply) => {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
@@ -529,28 +647,11 @@ export async function blockRoutes(app: FastifyInstance): Promise<void> {
         if (cur.status !== 'DRAFT')
           throw new AppError('INVALID_TRANSITION', '이미 게시된 블록입니다.');
         assertRevision(cur.revision, body.expectedRevision);
-        const units = await loadUnits(c, id);
-        if (units.length === 0)
-          throw new AppError('INVALID_TRANSITION', '문항이 없는 블록은 게시할 수 없습니다.');
-        const missing = units.filter((u) => u.answerMode === 'HANDWRITTEN' && !u.answer.hasStrokes);
-        if (missing.length) {
-          throw new AppError(
-            'INVALID_TRANSITION',
-            '정답이 없는 문항이 있습니다. 정답을 쓰거나 "강사 직접 확인"으로 바꿔 주세요.',
-            { details: { missingAnswerUnitIds: missing.map((u) => u.id) } },
-          );
-        }
-        for (const u of units) {
-          if (!u.answer.inkDocumentId) continue;
-          const d = await c.query<{ latest_seq: string }>(
-            `SELECT latest_seq FROM ink_documents WHERE id = $1 FOR UPDATE`,
-            [u.answer.inkDocumentId],
-          );
-          await c.query(
-            `UPDATE answer_keys SET status = 'FIXED', answer_version = $2 WHERE unit_id = $1`,
-            [u.id, Number(d.rows[0]!.latest_seq)],
-          );
-        }
+        const cfg = await c.query<{ config: Record<string, unknown> }>(
+          `SELECT config FROM block_versions WHERE id = $1`,
+          [id],
+        );
+        await assertPublishable(c, cur.kind, id, cfg.rows[0]!.config ?? {});
         await c.query(
           `UPDATE block_versions SET status = 'PUBLISHED', published_at = now(), revision = revision + 1 WHERE id = $1`,
           [id],

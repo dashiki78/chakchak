@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import type { BlockKind, UnitKind } from './blocks.js';
+import type { BlockKind, UnitKind, VideoSource } from './blocks.js';
 import type { ServerInkOperation } from './ink.js';
+import type { BlockExecutionStatus } from './sessions.js';
 
 /** 05 unit_executions.status */
 export type UnitExecutionStatus =
@@ -43,16 +44,32 @@ export interface UnitExecutionDto {
   previousAttempts: number;
 }
 
+/** 학생의 현재 블록 활동. 문제 블록은 unit, 개념 설명은 concept, 동영상은 video를 채운다. */
+export interface BlockActivityDto {
+  blockExecutionId: string;
+  blockKind: BlockKind;
+  blockTitle: string;
+  status: BlockExecutionStatus;
+  revision: number;
+  position: { index: number; total: number };
+  unit: UnitExecutionDto | null;
+  /** 개념 설명: 강사가 지도 시작·종료를 기록한다. 학생 클릭으로 완료되지 않는다 (02 §3) */
+  concept: { studentNotes: string | null; startedAt: string | null } | null;
+  /** 동영상: 마지막 재생 지점을 서버가 보관해 새로고침 시 복원한다 */
+  video: {
+    source: VideoSource;
+    startSec: number;
+    endSec: number | null;
+    studentNotes: string | null;
+    positionSec: number;
+    positionSavedAt: string | null;
+  } | null;
+}
+
 /** 학생 DTO. 정답 ID·원본 PDF URL을 포함하지 않는다 (06 §2). */
 export interface CurrentActivityResponse {
   session: { id: string; localDate: string; status: 'SCHEDULED' | 'LIVE' | 'ENDED' } | null;
-  activity: {
-    blockExecutionId: string;
-    blockKind: BlockKind;
-    blockTitle: string;
-    unit: UnitExecutionDto;
-    position: { index: number; total: number };
-  } | null;
+  activity: BlockActivityDto | null;
   /** 오늘 배정 전체 (현재 위치 표시용). 학생이 다른 단위를 임의로 열 수 없으므로 식별자만 준다. */
   outline: { blockExecutionId: string; blockKind: BlockKind; blockTitle: string; status: string }[];
 }
@@ -93,4 +110,32 @@ export interface UnitCommandResponse {
   unit: UnitExecutionDto;
   /** 블록 전체가 끝났는지 (다음 활동으로 이동 안내용) */
   blockCompleted: boolean;
+}
+
+/** 동영상 재생 위치 저장 (학생). 5초마다·일시정지·이탈 시 보낸다. */
+export const VideoProgressRequest = z.object({
+  positionSec: z.number().nonnegative().max(86_400),
+  /** 재생 실패(소스 로드 불가)를 알린다. 완료로 처리하지 않는다 */
+  playbackFailed: z.boolean().optional(),
+});
+export type VideoProgressRequest = z.infer<typeof VideoProgressRequest>;
+
+export const VideoCompleteRequest = z.object({
+  expectedRevision: z.number().int().nonnegative(),
+  positionSec: z.number().nonnegative().max(86_400),
+});
+export type VideoCompleteRequest = z.infer<typeof VideoCompleteRequest>;
+
+/** 강사의 블록 수행 명령 (개념 설명 시작/종료, 단위 없는 블록 완료 처리) */
+export const BlockTeacherCommandRequest = z.object({
+  expectedRevision: z.number().int().nonnegative(),
+});
+export type BlockTeacherCommandRequest = z.infer<typeof BlockTeacherCommandRequest>;
+
+export interface BlockCommandResponse {
+  blockExecutionId: string;
+  status: BlockExecutionStatus;
+  revision: number;
+  startedAt: string | null;
+  completedAt: string | null;
 }

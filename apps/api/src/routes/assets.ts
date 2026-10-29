@@ -56,7 +56,9 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         { allowed: limit.mimes },
         body.kind === 'TEXTBOOK_PDF'
           ? 'PDF 파일만 교재로 등록할 수 있습니다.'
-          : '지원하지 않는 이미지 형식입니다.',
+          : body.kind === 'VIDEO'
+            ? 'MP4 또는 WebM 영상 파일만 올릴 수 있습니다.'
+            : '지원하지 않는 이미지 형식입니다.',
       );
     }
     if (body.sizeBytes > limit.maxBytes) {
@@ -147,7 +149,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       const used = await c.query(
         `SELECT 1 FROM textbook_versions WHERE source_pdf_asset_id = $1
          UNION ALL SELECT 1 FROM problem_sources WHERE crop_asset_id = $1
-         UNION ALL SELECT 1 FROM block_units WHERE background_asset_id = $1 LIMIT 1`,
+         UNION ALL SELECT 1 FROM block_units WHERE background_asset_id = $1
+         UNION ALL SELECT 1 FROM block_versions WHERE config -> 'source' ->> 'assetId' = $1::text LIMIT 1`,
         [id],
       );
       if (used.rowCount) {
@@ -177,7 +180,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   /**
    * 권한 재검증 후 2분 presigned GET.
    *  - 교사·원장: 자기 학원의 READY asset 전부.
-   *  - 학생: 자신에게 배정된 unit의 문제 이미지(PROBLEM_CROP)만. 원본 PDF·정답 이미지는 불가.
+   *  - 학생: 자신에게 배정된 unit의 문제 이미지(PROBLEM_CROP)와 배정된 동영상 블록의 영상(VIDEO)만.
+   *    원본 PDF·정답 이미지는 불가.
    */
   app.get('/api/v1/assets/:id/access', async (req) => {
     const principal = req.principal;
@@ -199,7 +203,14 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
            JOIN unit_executions ue ON ue.block_unit_id = bu.id
            JOIN block_executions be ON be.id = ue.block_execution_id
            JOIN session_students ss ON ss.id = be.session_student_id
-          WHERE a.id = $1 AND a.kind = 'PROBLEM_CROP' AND a.status = 'READY' AND ss.student_id = $2`,
+          WHERE a.id = $1 AND a.kind = 'PROBLEM_CROP' AND a.status = 'READY' AND ss.student_id = $2
+         UNION
+         SELECT DISTINCT a.id, a.kind, a.object_key, a.mime, a.size_bytes, a.status, a.failure_reason, a.created_at
+           FROM assets a
+           JOIN block_versions bv ON bv.config -> 'source' ->> 'assetId' = a.id::text
+           JOIN block_executions be ON be.block_version_id = bv.id
+           JOIN session_students ss ON ss.id = be.session_student_id
+          WHERE a.id = $1 AND a.kind = 'VIDEO' AND a.status = 'READY' AND ss.student_id = $2`,
         [id, principal.studentId],
       );
       return r.rows[0] ?? null;

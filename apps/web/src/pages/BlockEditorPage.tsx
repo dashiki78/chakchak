@@ -6,6 +6,7 @@ import { assetUrl } from '../api/assets';
 import { SaveStatus } from '../components/SaveStatus';
 import { InkCanvas, type InkTool } from '../ink/InkCanvas';
 import { useInkDocument } from '../ink/useInkDocument';
+import { ConfigBlockEditor } from './ConfigBlockEditor';
 
 const PEN: StrokeStyle = { tool: 'PEN', color: '#b3261e', width: 4 };
 const COLORS = ['#b3261e', '#172b35', '#087f75', '#1d4ed8'];
@@ -113,6 +114,8 @@ export function BlockEditorPage() {
         <Link to="/teacher/blocks">보관함으로</Link>
       </section>
     );
+  if (dto && (dto.kind === 'CONCEPT' || dto.kind === 'VIDEO'))
+    return <ConfigBlockEditor dto={dto} onChanged={setDto} />;
   if (!dto || !unit) return <p className="muted">불러오는 중…</p>;
 
   return (

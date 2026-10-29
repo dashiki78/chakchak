@@ -151,5 +151,11 @@ export function magicMatches(mime: string, head: Buffer): boolean {
   if (mime === 'image/png')
     return head.length >= 8 && head.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
   if (mime === 'image/jpeg') return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8;
+  // MP4/ISO BMFF: 4바이트 박스 크기 뒤에 'ftyp'
+  if (mime === 'video/mp4')
+    return head.length >= 8 && head.subarray(4, 8).toString('latin1') === 'ftyp';
+  // WebM/Matroska: EBML 헤더
+  if (mime === 'video/webm')
+    return head.length >= 4 && head.subarray(0, 4).equals(Buffer.from('1a45dfa3', 'hex'));
   return true;
 }

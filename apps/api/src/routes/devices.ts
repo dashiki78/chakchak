@@ -67,8 +67,9 @@ export async function loadDevices(
         activity: act.activity
           ? {
               blockTitle: act.activity.blockTitle,
-              unitLabel: act.activity.unit.label,
-              status: act.activity.unit.status,
+              blockKind: act.activity.blockKind,
+              unitLabel: act.activity.unit?.label ?? null,
+              status: act.activity.unit?.status ?? act.activity.status,
               position: act.activity.position,
             }
           : null,

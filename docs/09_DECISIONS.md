@@ -136,6 +136,15 @@ ADR 번호 / 날짜:
 - 검증/되돌리기 방법: apps/api/test/integration/plans.test.ts(재정렬·revision 충돌·미게시 블록 409·게시 멱등·시작 항목 보호·미시작 교체·복사·권한·종료 잠금), tests/e2e/m3-plan-flow.spec.ts(강사 PC와 태블릿 두 컨텍스트). 규칙을 바꾸면 이 ADR을 ‘대체됨’으로 표시한다.
 - 상태: 채택
 
+### ADR-008 / 2026-10-29: 개념 설명·동영상 블록의 수행 모델
+
+- 문제: M3-2에서 (1) 단위(block_units)가 없는 블록의 설정·진행 정보를 어디에 둘지, (2) 개념 설명의 시작·종료를 누가 기록할지, (3) 동영상의 소스 종류와 재생 위치 복원 방식, (4) 학생이 영상 파일에 접근하는 범위를 정해야 했다.
+- 선택한 방법: (1) 설정은 `block_versions.config`(jsonb)에 종류별 zod 스키마(ConceptConfig·VideoConfig)로 저장하고 서버가 PATCH·게시 시 검사한다. 진행 정보(재생 위치·저장 시각·재생 실패)는 0003 마이그레이션의 `block_executions.progress`(jsonb)에 둔다. 상태 축은 기존 block_executions.status(NOT_STARTED/ACTIVE/COMPLETED)를 그대로 쓴다. (2) 개념 설명은 강사만 `POST /block-executions/:id/start`(ACTIVE, started_at)·`/complete`(COMPLETED)로 기록한다. 학생 화면에는 완료 버튼이 없고, 학생이 `video/complete`를 호출해도 409다. 문제 블록은 이 명령을 받지 않는다(단위 판정으로만 끝남). (3) 소스는 업로드 파일(VIDEO 자산, MP4·WebM, 매직 넘버 검증, 500MB) 또는 YouTube 영상 ID. 지정 시작/끝 구간만 재생하고, 학생 클라이언트가 5초마다·일시정지·구간 끝·페이지 이탈(sendBeacon) 시 `video/progress`로 위치를 보낸다. 새로고침 시 서버 위치에서 이어 보되 끝 지점을 지났으면 시작 지점으로 돌아간다. 재생 실패는 `playbackFailed`로 기록만 하고 완료로 바꾸지 않으며 다시 시도·강사 요청을 안내한다. ‘다 봤어요’는 끝까지 보지 않아도 누를 수 있다(02 §3 ‘지정 끝 또는 학생 완료’, 재생 완료≠이해). (4) 학생은 자신에게 배정된 블록 수행의 버전 config가 가리키는 VIDEO 자산만 access 받는다.
+- 대안과 선택 이유: 개념·영상에도 가짜 단위를 만들어 unit_executions 흐름을 재사용하는 방안은 자가채점·정답 개념이 맞지 않아 제외. 재생 위치를 localStorage에만 두면 기기 교체·강사 확인이 안 되므로 서버 저장을 택했다. 학생 클릭으로 개념 완료를 허용하면 ‘교사 설명이 실제 수행됐다’는 기록이 아니므로(02 §3) 강사 기록만 허용한다.
+- 제품 요구사항에 미치는 영향: 없음. 조건 3(네 블록 순서 고정 없음)을 세 종류까지 실제로 검증했다. YouTube 재생은 외부 네트워크에 의존하므로 자동 테스트에서 제외하고 수동 확인 대상으로 남긴다.
+- 검증/되돌리기 방법: apps/api/test/integration/concept-video.test.ts, tests/e2e/m3-concept-video.spec.ts(Chromium에서 WebM 실제 재생). 되돌릴 경우 0003 down과 이 ADR ‘대체됨’ 표시.
+- 상태: 채택
+
 ## F. 기술 참고 자료
 
 설계 시 확인한 1차 자료. 버전/배포 API는 구현 당시 다시 확인한다.

@@ -2,9 +2,16 @@ import type { FastifyInstance } from 'fastify';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import {
+  BlockTeacherCommandRequest,
   CompleteUnitRequest,
   SelfCheckRequest,
   TeacherReviewRequest,
+  VideoCompleteRequest,
+  VideoConfig,
+  VideoProgressRequest,
+  type BlockActivityDto,
+  type BlockCommandResponse,
+  type BlockExecutionStatus,
   type BlockKind,
   type CurrentActivityResponse,
   type SelfResult,
@@ -28,6 +35,7 @@ import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
 import { loadOps } from '../ink/ops.js';
 
 const execParam = z.object({ executionId: z.uuid() });
+const blockParam = z.object({ id: z.uuid() });
 
 // ---------------------------------------------------------------------------
 // 조회
@@ -147,8 +155,17 @@ export async function loadCurrentActivity(
   const sess = s.rows[0];
   if (!sess) return { session: null, activity: null, outline: [] };
 
-  const blocks = await c.query<{ id: string; status: string; title: string; kind: BlockKind }>(
-    `SELECT be.id, be.status, bv.title_snapshot AS title, bt.kind
+  const blocks = await c.query<{
+    id: string;
+    status: BlockExecutionStatus;
+    revision: string;
+    started_at: Date | null;
+    title: string;
+    kind: BlockKind;
+    config: Record<string, unknown>;
+    progress: Record<string, unknown>;
+  }>(
+    `SELECT be.id, be.status, be.revision, be.started_at, bv.title_snapshot AS title, bt.kind, bv.config, be.progress
        FROM block_executions be
        JOIN plan_blocks pb ON pb.id = be.plan_block_id
        JOIN block_versions bv ON bv.id = be.block_version_id
@@ -166,25 +183,111 @@ export async function loadCurrentActivity(
   const idx = blocks.rows.findIndex((b) => b.status !== 'COMPLETED');
   if (idx < 0) return { session, activity: null, outline };
   const cur = blocks.rows[idx]!;
+  const base: BlockActivityDto = {
+    blockExecutionId: cur.id,
+    blockKind: cur.kind,
+    blockTitle: cur.title,
+    status: cur.status,
+    revision: Number(cur.revision),
+    position: { index: idx, total: blocks.rows.length },
+    unit: null,
+    concept: null,
+    video: null,
+  };
+  if (cur.kind === 'CONCEPT') {
+    const notes = typeof cur.config.studentNotes === 'string' ? cur.config.studentNotes : '';
+    return {
+      session,
+      outline,
+      activity: {
+        ...base,
+        concept: { studentNotes: notes || null, startedAt: cur.started_at?.toISOString() ?? null },
+      },
+    };
+  }
+  if (cur.kind === 'VIDEO') {
+    const v = VideoConfig.safeParse(cur.config);
+    if (!v.success || !v.data.source) return { session, outline, activity: base };
+    const pos = typeof cur.progress.positionSec === 'number' ? cur.progress.positionSec : 0;
+    const savedAt = typeof cur.progress.savedAt === 'string' ? cur.progress.savedAt : null;
+    return {
+      session,
+      outline,
+      activity: {
+        ...base,
+        video: {
+          source: v.data.source,
+          startSec: v.data.startSec,
+          endSec: v.data.endSec,
+          studentNotes: v.data.studentNotes || null,
+          positionSec: pos,
+          positionSavedAt: savedAt,
+        },
+      },
+    };
+  }
   const u = await c.query<{ id: string }>(
     `SELECT ue.id FROM unit_executions ue JOIN block_units bu ON bu.id = ue.block_unit_id
       WHERE ue.block_execution_id = $1 AND ue.status <> 'COMPLETED' ORDER BY bu.ordinal LIMIT 1`,
     [cur.id],
   );
   const unitId = u.rows[0]?.id;
-  if (!unitId) return { session, activity: null, outline };
+  if (!unitId) return { session, outline, activity: base };
   const row = (await loadUnit(c, unitId))!;
+  return { session, outline, activity: { ...base, unit: await unitDto(c, academyId, row) } };
+}
+
+// ---------------------------------------------------------------------------
+// 블록 수행 (단위 없는 블록: 개념 설명·동영상)
+// ---------------------------------------------------------------------------
+
+interface BlockExecRow {
+  id: string;
+  status: BlockExecutionStatus;
+  revision: string;
+  started_at: Date | null;
+  completed_at: Date | null;
+  progress: Record<string, unknown>;
+  kind: BlockKind;
+  session_id: string;
+  student_id: string;
+  unit_count: string;
+}
+
+async function loadBlockExec(
+  c: PoolClient,
+  id: string,
+  lock = false,
+): Promise<BlockExecRow | null> {
+  const r = await c.query<BlockExecRow>(
+    `SELECT be.id, be.status, be.revision, be.started_at, be.completed_at, be.progress, bt.kind,
+            ss.session_id, ss.student_id,
+            (SELECT count(*) FROM unit_executions ue WHERE ue.block_execution_id = be.id) AS unit_count
+       FROM block_executions be
+       JOIN block_versions bv ON bv.id = be.block_version_id
+       JOIN block_templates bt ON bt.id = bv.template_id
+       JOIN session_students ss ON ss.id = be.session_student_id
+      WHERE be.id = $1${lock ? ' FOR UPDATE OF be' : ''}`,
+    [id],
+  );
+  return r.rows[0] ?? null;
+}
+
+function blockResponse(row: BlockExecRow): BlockCommandResponse {
   return {
-    session,
-    outline,
-    activity: {
-      blockExecutionId: cur.id,
-      blockKind: cur.kind,
-      blockTitle: cur.title,
-      unit: await unitDto(c, academyId, row),
-      position: { index: idx, total: blocks.rows.length },
-    },
+    blockExecutionId: row.id,
+    status: row.status,
+    revision: Number(row.revision),
+    startedAt: row.started_at?.toISOString() ?? null,
+    completedAt: row.completed_at?.toISOString() ?? null,
   };
+}
+
+function assertBlockRevision(row: BlockExecRow, expected: number) {
+  if (Number(row.revision) !== expected)
+    throw new AppError('REVISION_CONFLICT', '상태가 바뀌었습니다. 화면을 다시 불러와 주세요.', {
+      details: { currentRevision: Number(row.revision), status: row.status },
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -520,5 +623,166 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
         revealedAt: revealedAt.toISOString(),
       };
     });
+  });
+
+  /**
+   * 강사: 개념 설명 지도 시작 (02 §3). NOT_STARTED → ACTIVE. 학생 클릭으로는 시작·완료되지 않는다.
+   */
+  app.post('/api/v1/block-executions/:id/start', async (req, reply) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const { id } = blockParam.parse(req.params);
+    const body = BlockTeacherCommandRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'block.start', { id, ...body }, async () => {
+        const row = await loadBlockExec(c, id, true);
+        if (!row) throw errors.notFound('수행을 찾을 수 없습니다.');
+        assertBlockRevision(row, body.expectedRevision);
+        if (row.status === 'COMPLETED')
+          throw new AppError('INVALID_TRANSITION', '이미 끝난 블록입니다.');
+        if (Number(row.unit_count) > 0)
+          throw new AppError('INVALID_TRANSITION', '문제 블록은 학생의 풀이로 시작됩니다.');
+        if (row.status === 'NOT_STARTED') {
+          await c.query(
+            `UPDATE block_executions SET status = 'ACTIVE', started_at = COALESCE(started_at, now()), revision = revision + 1 WHERE id = $1`,
+            [id],
+          );
+          await learningEvent(c, {
+            academyId: p.academyId,
+            sessionId: row.session_id,
+            studentId: row.student_id,
+            actorKind: 'MEMBER',
+            actorId: p.membershipId,
+            type: row.kind === 'CONCEPT' ? 'concept.started' : 'block.started_by_teacher',
+            payload: { blockExecutionId: id },
+          });
+        }
+        return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
+  /**
+   * 강사: 단위 없는 블록 완료 처리 (개념 설명 종료, 동영상 강사 완료). 문제 블록은 단위 판정으로만 끝난다.
+   */
+  app.post('/api/v1/block-executions/:id/complete', async (req, reply) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const { id } = blockParam.parse(req.params);
+    const body = BlockTeacherCommandRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'block.complete', { id, ...body }, async () => {
+        const row = await loadBlockExec(c, id, true);
+        if (!row) throw errors.notFound('수행을 찾을 수 없습니다.');
+        assertBlockRevision(row, body.expectedRevision);
+        if (Number(row.unit_count) > 0)
+          throw new AppError('INVALID_TRANSITION', '문제 블록은 각 문항의 판정으로 끝납니다.');
+        if (row.status !== 'COMPLETED') {
+          await c.query(
+            `UPDATE block_executions SET status = 'COMPLETED', started_at = COALESCE(started_at, now()),
+                    completed_at = COALESCE(completed_at, now()), revision = revision + 1 WHERE id = $1`,
+            [id],
+          );
+          await audit(c, {
+            academyId: p.academyId,
+            actorKind: 'MEMBER',
+            actorId: p.membershipId,
+            action: 'block.complete',
+            targetType: 'block_execution',
+            targetId: id,
+            payload: { kind: row.kind, from: row.status },
+          });
+          await learningEvent(c, {
+            academyId: p.academyId,
+            sessionId: row.session_id,
+            studentId: row.student_id,
+            actorKind: 'MEMBER',
+            actorId: p.membershipId,
+            type: row.kind === 'CONCEPT' ? 'concept.ended' : 'block.completed_by_teacher',
+            payload: { blockExecutionId: id },
+          });
+        }
+        return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
+  /** 학생: 동영상 재생 위치 저장. 첫 저장에서 ACTIVE. 재생 실패는 기록만 하고 완료로 바꾸지 않는다. */
+  app.post('/api/v1/block-executions/:id/video/progress', async (req) => {
+    const p = requireStudent(req);
+    const { id } = blockParam.parse(req.params);
+    const body = VideoProgressRequest.parse(req.body);
+    return withTenantTx(app.pool, tenantOf(p), async (c) => {
+      const row = await loadBlockExec(c, id, true);
+      if (!row || row.student_id !== p.studentId) throw errors.notFound('활동을 찾을 수 없습니다.');
+      if (row.kind !== 'VIDEO') throw new AppError('INVALID_TRANSITION', '동영상 블록이 아닙니다.');
+      if (row.status === 'COMPLETED') return blockResponse(row);
+      const progress = {
+        ...row.progress,
+        positionSec: body.positionSec,
+        savedAt: new Date().toISOString(),
+        ...(body.playbackFailed !== undefined ? { playbackFailed: body.playbackFailed } : {}),
+      };
+      await c.query(
+        `UPDATE block_executions SET progress = $2, status = 'ACTIVE', started_at = COALESCE(started_at, now()),
+                revision = revision + CASE WHEN status = 'NOT_STARTED' THEN 1 ELSE 0 END WHERE id = $1`,
+        [id, JSON.stringify(progress)],
+      );
+      if (body.playbackFailed) {
+        await learningEvent(c, {
+          academyId: p.academyId,
+          sessionId: row.session_id,
+          studentId: p.studentId,
+          actorKind: 'STUDENT',
+          actorId: p.studentId,
+          type: 'video.playback_failed',
+          payload: { blockExecutionId: id, positionSec: body.positionSec },
+        });
+      }
+      return blockResponse((await loadBlockExec(c, id))!);
+    });
+  });
+
+  /** 학생: 동영상 다 봤어요 (02 §3 '지정 끝 또는 학생 완료'). 재생 완료와 이해도는 다르므로 자가채점은 없다. */
+  app.post('/api/v1/block-executions/:id/video/complete', async (req, reply) => {
+    const p = requireStudent(req);
+    const { id } = blockParam.parse(req.params);
+    const body = VideoCompleteRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'video.complete', { id, ...body }, async () => {
+        const row = await loadBlockExec(c, id, true);
+        if (!row || row.student_id !== p.studentId)
+          throw errors.notFound('활동을 찾을 수 없습니다.');
+        if (row.kind !== 'VIDEO')
+          throw new AppError('INVALID_TRANSITION', '이 활동은 선생님이 끝내 주셔야 합니다.');
+        assertBlockRevision(row, body.expectedRevision);
+        if (row.status !== 'COMPLETED') {
+          const progress = {
+            ...row.progress,
+            positionSec: body.positionSec,
+            savedAt: new Date().toISOString(),
+          };
+          await c.query(
+            `UPDATE block_executions SET status = 'COMPLETED', progress = $2, started_at = COALESCE(started_at, now()),
+                    completed_at = COALESCE(completed_at, now()), revision = revision + 1 WHERE id = $1`,
+            [id, JSON.stringify(progress)],
+          );
+          await learningEvent(c, {
+            academyId: p.academyId,
+            sessionId: row.session_id,
+            studentId: p.studentId,
+            actorKind: 'STUDENT',
+            actorId: p.studentId,
+            type: 'video.completed',
+            payload: { blockExecutionId: id, positionSec: body.positionSec },
+          });
+        }
+        return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
   });
 }

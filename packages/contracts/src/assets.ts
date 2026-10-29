@@ -20,12 +20,17 @@ export const ASSET_LIMITS: Record<AssetKind, { mimes: readonly string[]; maxByte
   TEXTBOOK_PDF: { mimes: ['application/pdf'], maxBytes: 80 * MB },
   PROBLEM_CROP: { mimes: ['image/png', 'image/jpeg'], maxBytes: 10 * MB },
   ANSWER_IMAGE: { mimes: ['image/png', 'image/jpeg'], maxBytes: 10 * MB },
-  VIDEO: { mimes: ['video/mp4'], maxBytes: 500 * MB },
+  VIDEO: { mimes: ['video/mp4', 'video/webm'], maxBytes: 500 * MB },
   INK_SNAPSHOT: { mimes: ['image/png'], maxBytes: 10 * MB },
 };
 
-/** M1에서 업로드 의도를 받는 종류. 영상(M3)·스냅샷(M2)은 해당 단계에서 연다. */
-export const UPLOADABLE_KINDS_M1 = ['TEXTBOOK_PDF', 'PROBLEM_CROP', 'ANSWER_IMAGE'] as const;
+/** 업로드 의도를 받는 종류. 스냅샷은 서버가 만든다. 영상은 M3-2부터. */
+export const UPLOADABLE_KINDS_M1 = [
+  'TEXTBOOK_PDF',
+  'PROBLEM_CROP',
+  'ANSWER_IMAGE',
+  'VIDEO',
+] as const;
 
 export const UploadIntentRequest = z.object({
   kind: z.enum(UPLOADABLE_KINDS_M1),

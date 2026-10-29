@@ -46,8 +46,61 @@ export const CropBlockRequest = z.object({
 });
 export type CropBlockRequest = z.infer<typeof CropBlockRequest>;
 
+// ---------------------------------------------------------------------------
+// 개념 설명·동영상 블록 설정 (block_versions.config). 02 §3.
+// ---------------------------------------------------------------------------
+
+export const ConceptConfig = z.object({
+  /** 강사용 설명 메모 (학생에게 보이지 않음) */
+  teacherNotes: z.string().trim().max(2000).default(''),
+  /** 학생 화면에 보여 줄 안내 (선택) */
+  studentNotes: z.string().trim().max(1000).default(''),
+});
+export type ConceptConfig = z.infer<typeof ConceptConfig>;
+
+export const VideoSource = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ASSET'), assetId: z.uuid() }),
+  z.object({
+    type: z.literal('YOUTUBE'),
+    videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/, 'YouTube 영상 ID 형식이 아닙니다.'),
+  }),
+]);
+export type VideoSource = z.infer<typeof VideoSource>;
+
+export const VideoConfig = z
+  .object({
+    source: VideoSource.nullable().default(null),
+    /** 재생 시작 지점(초) */
+    startSec: z.number().int().nonnegative().max(86_400).default(0),
+    /** 재생 끝 지점(초). null이면 영상 끝까지 */
+    endSec: z.number().int().positive().max(86_400).nullable().default(null),
+    studentNotes: z.string().trim().max(1000).default(''),
+  })
+  .refine((v) => v.endSec === null || v.endSec > v.startSec, {
+    message: '끝 지점은 시작 지점보다 커야 합니다.',
+    path: ['endSec'],
+  });
+export type VideoConfig = z.infer<typeof VideoConfig>;
+
+/** 개념 설명·동영상 블록 초안 만들기. 한 문제 블록은 /blocks/crops, 독립 세트는 M3-3. */
+export const CreateBlockRequest = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('CONCEPT'),
+    title: z.string().trim().min(1).max(120),
+    config: ConceptConfig.default({ teacherNotes: '', studentNotes: '' }),
+  }),
+  z.object({
+    kind: z.literal('VIDEO'),
+    title: z.string().trim().min(1).max(120),
+    config: VideoConfig.default({ source: null, startSec: 0, endSec: null, studentNotes: '' }),
+  }),
+]);
+export type CreateBlockRequest = z.infer<typeof CreateBlockRequest>;
+
 export const UpdateDraftRequest = z.object({
-  title: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(120).optional(),
+  /** 개념·동영상 블록의 설정. 종류에 맞는 스키마로 서버가 검사한다 */
+  config: z.record(z.string(), z.unknown()).optional(),
   expectedRevision: z.number().int().nonnegative(),
 });
 export type UpdateDraftRequest = z.infer<typeof UpdateDraftRequest>;
@@ -116,6 +169,8 @@ export interface BlockVersionDto {
   createdAt: string;
   updatedAt: string;
   source: BlockSourceDto | null;
+  /** 종류별 설정. CONCEPT→ConceptConfig, VIDEO→VideoConfig, SINGLE_PROBLEM→{viewportConvention} */
+  config: Record<string, unknown>;
   units: UnitDto[];
   /** 같은 템플릿의 다른 버전 (최신순) */
   otherVersions: { id: string; version: number; status: BlockVersionStatus }[];

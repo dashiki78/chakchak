@@ -161,6 +161,7 @@ export interface PlanBlockDto {
   execution: {
     id: string;
     status: BlockExecutionStatus;
+    revision: number;
     startedAt: string | null;
     completedAt: string | null;
     unitsTotal: number;

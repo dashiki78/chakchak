@@ -14,7 +14,7 @@ export const samplePng = (w = 640, h = 240) => placeholderPng(w, h);
 /** 업로드 의도 → presigned PUT(실제 저장소) → complete. READY asset ID를 돌려준다. */
 export async function uploadAsset(
   c: Client,
-  kind: 'TEXTBOOK_PDF' | 'PROBLEM_CROP' | 'ANSWER_IMAGE',
+  kind: 'TEXTBOOK_PDF' | 'PROBLEM_CROP' | 'ANSWER_IMAGE' | 'VIDEO',
   mime: string,
   bytes: Buffer,
   opts: { expectStatus?: 'READY' | 'FAILED'; declaredSize?: number } = {},

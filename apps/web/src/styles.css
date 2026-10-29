@@ -886,3 +886,73 @@ textarea {
     max-height: none;
   }
 }
+
+/* ---- M3-2: 개념 설명·동영상 ---- */
+.concept-panel .concept-body {
+  text-align: center;
+  padding: 40px 16px;
+}
+.concept-panel h1 {
+  font-size: 26px;
+  margin: 0 0 12px;
+}
+.concept-notes {
+  background: var(--pale);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 16px;
+  white-space: pre-wrap;
+}
+.video-host {
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.video-el {
+  display: block;
+  width: 100%;
+  max-height: calc(100vh - 260px);
+  background: #000;
+}
+.video-el.compact {
+  max-height: 320px;
+}
+.video-yt {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.video-yt iframe,
+.video-yt > div {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.video-yt.compact {
+  max-width: 560px;
+}
+.video-failed {
+  padding: 24px;
+  text-align: center;
+  color: #fff;
+  background: #333;
+}
+.video-preview {
+  margin-top: 12px;
+}
+.video-sources {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.video-sources input[type='file'] {
+  padding: 6px;
+}
+.block-cmds {
+  gap: 6px;
+}
+.small-cmd {
+  padding: 4px 10px;
+  font-size: 13px;
+}

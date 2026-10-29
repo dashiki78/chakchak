@@ -73,6 +73,7 @@ interface PlanBlockRow {
   teacher_check_rule: UnitPolicyDto['teacherCheck'];
   execution_id: string | null;
   execution_status: BlockExecutionStatus | null;
+  execution_revision: string | null;
   started_at: Date | null;
   completed_at: Date | null;
   units_total: string | null;
@@ -110,7 +111,7 @@ async function loadBlockRows(c: PoolClient, planId: string): Promise<PlanBlockRo
             (SELECT count(*) FROM block_units u WHERE u.block_version_id = bv.id) AS unit_count,
             (SELECT u.background_asset_id FROM block_units u WHERE u.block_version_id = bv.id ORDER BY u.ordinal LIMIT 1) AS thumbnail_asset_id,
             pb.estimated_minutes, pb.progression_policy, pb.wrong_policy, pb.teacher_check_rule,
-            be.id AS execution_id, be.status AS execution_status, be.started_at, be.completed_at,
+            be.id AS execution_id, be.status AS execution_status, be.revision AS execution_revision, be.started_at, be.completed_at,
             (SELECT count(*) FROM unit_executions ue WHERE ue.block_execution_id = be.id) AS units_total,
             (SELECT count(*) FROM unit_executions ue WHERE ue.block_execution_id = be.id AND ue.status = 'COMPLETED') AS units_completed,
             (SELECT nv.id FROM block_versions nv WHERE nv.template_id = bv.template_id AND nv.status = 'PUBLISHED'
@@ -158,6 +159,7 @@ function toBlockDto(r: PlanBlockRow, locked: boolean): PlanBlockDto {
         ? {
             id: r.execution_id,
             status: r.execution_status,
+            revision: Number(r.execution_revision ?? 0),
             startedAt: r.started_at?.toISOString() ?? null,
             completedAt: r.completed_at?.toISOString() ?? null,
             unitsTotal: Number(r.units_total ?? 0),

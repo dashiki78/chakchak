@@ -13,6 +13,7 @@ import { LearnPage } from './pages/LearnPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { SessionsPage } from './pages/SessionsPage';
 import { SessionPlanPage } from './pages/SessionPlanPage';
+import { NewBlockPage } from './pages/NewBlockPage';
 
 const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/login" replace /> },
@@ -26,6 +27,7 @@ const router = createBrowserRouter([
       { path: '/teacher/materials', element: <MaterialsPage /> },
       { path: '/teacher/materials/:textbookId', element: <CropWorkshopPage /> },
       { path: '/teacher/blocks', element: <BlocksPage /> },
+      { path: '/teacher/blocks/new/:kind', element: <NewBlockPage /> },
       { path: '/teacher/blocks/:versionId', element: <BlockEditorPage /> },
       {
         path: '/director/live',

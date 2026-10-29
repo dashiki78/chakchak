@@ -37,8 +37,11 @@ export interface DeviceAssignmentDto {
   /** 학생의 현재 활동 요약 (없으면 null) */
   activity: {
     blockTitle: string;
-    unitLabel: string;
-    status: UnitExecutionStatus;
+    blockKind: string;
+    /** 문제 블록이면 단위 라벨, 개념·영상 블록이면 null */
+    unitLabel: string | null;
+    /** 문제 블록이면 단위 상태, 아니면 블록 수행 상태 */
+    status: UnitExecutionStatus | string;
     position: { index: number; total: number };
   } | null;
   /** 오늘 배정 블록 수와 완료 수 */

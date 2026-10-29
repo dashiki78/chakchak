@@ -11,6 +11,7 @@ import { isAnswerVisible, isInkWritable } from '@chakchak/domain';
 import { api, ApiError } from '../api/client';
 import { assetUrl } from '../api/assets';
 import { SaveStatus } from '../components/SaveStatus';
+import { ConceptActivity, VideoActivity } from './BlockActivities';
 import { InkCanvas, type InkTool } from '../ink/InkCanvas';
 import { useInkDocument } from '../ink/useInkDocument';
 
@@ -46,7 +47,7 @@ export function LearnPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [wrongChoice, setWrongChoice] = useState(false);
 
-  const unit: UnitExecutionDto | undefined = data?.activity?.unit;
+  const unit: UnitExecutionDto | undefined = data?.activity?.unit ?? undefined;
   const ink = useInkDocument(unit?.attempt.inkDocumentId ?? null, unit?.attempt.layerId ?? null);
   const writable = !!unit && isInkWritable(unit.status) && (ink.snapshot?.writable ?? false);
 
@@ -55,7 +56,7 @@ export function LearnPage() {
       const d = await api<CurrentActivityResponse>('GET', '/me/current-activity');
       setData(d);
       setError(null);
-      const bg = d.activity?.unit.backgroundAssetId;
+      const bg = d.activity?.unit?.backgroundAssetId;
       setBgUrl(bg ? await assetUrl(bg) : null);
     } catch (e) {
       setError(e instanceof Error ? e.message : '수업 정보를 불러오지 못했습니다.');
@@ -179,6 +180,30 @@ export function LearnPage() {
     );
 
   const a = data.activity;
+  if (a && a.blockKind === 'CONCEPT') {
+    return (
+      <div className="learn">
+        <ConceptActivity activity={a} onRefresh={load} />
+        <Outline data={data} current={a.blockExecutionId} />
+      </div>
+    );
+  }
+  if (a && a.blockKind === 'VIDEO' && a.video) {
+    return (
+      <div className="learn">
+        <VideoActivity
+          key={a.blockExecutionId}
+          activity={a}
+          onRefresh={load}
+          onCompleted={async () => {
+            setNotice('다음 활동으로 넘어갑니다.');
+            await load();
+          }}
+        />
+        <Outline data={data} current={a.blockExecutionId} />
+      </div>
+    );
+  }
   if (!a || !unit) {
     const done = data.outline.length > 0 && data.outline.every((o) => o.status === 'COMPLETED');
     return (
@@ -189,6 +214,10 @@ export function LearnPage() {
         </div>
         {done ? (
           <p className="status">오늘 배정된 활동을 모두 마쳤어요. 선생님의 안내를 기다려 주세요.</p>
+        ) : a ? (
+          <p className="warn-box">
+            이 활동({a.blockTitle})은 지금 열 수 없습니다. 선생님께 말씀해 주세요.
+          </p>
         ) : (
           <p className="muted">
             아직 배정된 문제가 없습니다. 선생님이 수업을 준비하면 여기에 표시됩니다.

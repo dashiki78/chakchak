@@ -51,9 +51,17 @@ export function BlocksPage() {
     <>
       <div className="topbar">
         <h1>블록 보관함</h1>
-        <Link className="btn" to="/teacher/materials">
-          교재에서 문제 만들기
-        </Link>
+        <div className="row">
+          <Link className="btn" to="/teacher/materials">
+            교재에서 문제 만들기
+          </Link>
+          <Link className="btn" to="/teacher/blocks/new/CONCEPT">
+            개념 설명 블록
+          </Link>
+          <Link className="btn" to="/teacher/blocks/new/VIDEO">
+            동영상 블록
+          </Link>
+        </div>
       </div>
       <section className="panel">
         <div className="row filters">
@@ -83,8 +91,8 @@ export function BlocksPage() {
         {blocks === null && !error && <p className="muted">불러오는 중…</p>}
         {blocks && blocks.length === 0 && (
           <p className="muted">
-            블록이 없습니다. 교재함에서 PDF를 크롭하면 한 문제 블록 초안이 만들어집니다.
-            개념·동영상·독립 문제 블록 제작은 M3에서 추가됩니다.
+            블록이 없습니다. 교재함에서 PDF를 크롭하면 한 문제 블록 초안이 만들어지고, 위 버튼으로
+            개념 설명·동영상 블록을 만들 수 있습니다. 독립 문제 세트는 M3-3에서 추가됩니다.
           </p>
         )}
         <div className="block-grid">
