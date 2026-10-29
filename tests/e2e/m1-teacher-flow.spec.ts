@@ -4,7 +4,7 @@ import { buildSamplePdf } from '../../apps/api/src/dev/sample-pdf.js';
 /**
  * M1 종단 흐름 (07 §1 1~2단계): 교사 로그인 → PDF 등록 → 같은 페이지에서 크롭 3개 → 정답 필기 → 게시
  * → 새 브라우저 컨텍스트에서 다시 로그인해 보관함·정답이 서버에서 복원되는지 확인.
- * 시드 계정(README)을 쓴다. 학생 배정은 시드가 담당하므로 통합 테스트(learn.test.ts)에서 검증한다.
+ * 시드 계정(README)을 쓴다. 학생 배정은 계획 화면(m3-plan-flow.spec.ts)에서 검증한다.
  */
 const TEACHER = {
   email: 'teacher-a@chakchak.local',
@@ -16,6 +16,8 @@ async function login(page: Page) {
   await page.getByPlaceholder('이메일').fill(TEACHER.email);
   await page.getByPlaceholder('비밀번호', { exact: true }).fill(TEACHER.password);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
+  await expect(page).toHaveURL(/\/teacher\/sessions/);
+  await page.getByRole('link', { name: 'PDF 교재함' }).click();
   await expect(page).toHaveURL(/\/teacher\/materials/);
 }
 

@@ -1,6 +1,6 @@
 /**
  * 개발용 시드. chakchak_migrator로 실행한다(RLS 미적용). 여러 번 실행해도 같은 결과(멱등).
- * 가상 학원 2곳, 원장·강사 각 1명, 학원 A 학생 6명·학원 B 학생 2명, 오늘 수업 1건, 태블릿 기기 계정.
+ * 가상 학원 2곳, 원장·강사 각 1명, 학원 A 학생 6명·학원 B 학생 2명, 오늘 수업 1건(학생별 빈 계획), 태블릿 기기 계정, 예시 교재.
  * 실제 학원·학생 데이터를 넣지 않는다.
  */
 import pg from 'pg';
@@ -9,7 +9,6 @@ import { hashPassword } from '../auth/password.js';
 import { loadEnv, allowedOrigins } from '../config/env.js';
 import { ObjectStorage, objectKeyFor } from '../storage/s3.js';
 import { buildSamplePdf, SAMPLE_TEXTBOOK_PAGES } from '../dev/sample-pdf.js';
-import { assignBlockVersion } from './assign.js';
 
 const url = process.env.DATABASE_URL_MIGRATOR;
 if (!url) {
@@ -242,45 +241,19 @@ try {
     sampleBookNote = '새로 등록 (3페이지)';
   }
 
-  // --- 시드 배정 (08 M1: 계획 UI 없이 DB 시드로만). 학원 A의 최신 게시 블록을 아직 배정이 없는 학생에게 ---
-  const latestPublished = await c.query<{ id: string; title_snapshot: string }>(
-    `SELECT bv.id, bv.title_snapshot FROM block_versions bv JOIN block_templates bt ON bt.id = bv.template_id
-      WHERE bv.academy_id = $1 AND bv.status = 'PUBLISHED' AND bt.kind = 'SINGLE_PROBLEM'
-      ORDER BY bv.published_at DESC LIMIT 1`,
+  // --- 배정은 계획 화면에서 (M3). 시드는 블록을 자동 배정하지 않는다 ---
+  const publishedCount = await c.query<{ n: string }>(
+    `SELECT count(*) AS n FROM block_versions WHERE academy_id = $1 AND status = 'PUBLISHED'`,
     [ACADEMY_A],
   );
-  let assignedCount = 0;
-  if (latestPublished.rows[0]) {
-    for (const s of studentsA) {
-      const has = await c.query(
-        `SELECT 1 FROM block_executions be JOIN session_students ss ON ss.id = be.session_student_id
-          WHERE ss.session_id = $1 AND ss.student_id = $2 LIMIT 1`,
-        [sessionA, s.id],
-      );
-      if (has.rowCount) continue;
-      await assignBlockVersion(c, {
-        academyId: ACADEMY_A,
-        sessionId: sessionA,
-        studentId: s.id,
-        blockVersionId: latestPublished.rows[0].id,
-      });
-      assignedCount++;
-    }
-  }
 
   await c.query('COMMIT');
 
   console.log('\n시드 완료.');
   console.log(`\n예시 교재: ${sampleBookNote}`);
-  if (latestPublished.rows[0]) {
-    console.log(
-      `오늘 수업 배정: "${latestPublished.rows[0].title_snapshot}" → 학생 ${assignedCount}명 새로 배정 (이미 배정된 학생은 유지)`,
-    );
-  } else {
-    console.log(
-      '오늘 수업 배정: 게시된 한 문제 블록이 없어 건너뜀. 교재함에서 크롭→정답→게시 후 pnpm db:seed를 다시 실행하면 배정된다.',
-    );
-  }
+  console.log(
+    `게시된 블록: ${publishedCount.rows[0]!.n}개. 학생 배정은 강사 PC의 [오늘 수업 · 계획]에서 학생별 계획을 짜고 게시한다.`,
+  );
   console.log(`\n교사·원장 계정 (비밀번호: ${SEED_PASSWORD})`);
   console.log('  학원 A  director-a@chakchak.local / teacher-a@chakchak.local');
   console.log('  학원 B  director-b@chakchak.local / teacher-b@chakchak.local');

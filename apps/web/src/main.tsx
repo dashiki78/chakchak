@@ -11,6 +11,8 @@ import { BlocksPage } from './pages/BlocksPage';
 import { BlockEditorPage } from './pages/BlockEditorPage';
 import { LearnPage } from './pages/LearnPage';
 import { DevicesPage } from './pages/DevicesPage';
+import { SessionsPage } from './pages/SessionsPage';
+import { SessionPlanPage } from './pages/SessionPlanPage';
 
 const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/login" replace /> },
@@ -18,6 +20,8 @@ const router = createBrowserRouter([
   {
     element: <MemberShell />,
     children: [
+      { path: '/teacher/sessions', element: <SessionsPage /> },
+      { path: '/teacher/sessions/:sessionId', element: <SessionPlanPage /> },
       { path: '/teacher/devices', element: <DevicesPage /> },
       { path: '/teacher/materials', element: <MaterialsPage /> },
       { path: '/teacher/materials/:textbookId', element: <CropWorkshopPage /> },

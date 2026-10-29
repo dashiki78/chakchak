@@ -39,6 +39,7 @@ export function MemberShell() {
             {principal?.kind === 'MEMBER' && principal.role === 'DIRECTOR' && (
               <NavLink to="/director/live">원장 관제</NavLink>
             )}
+            <NavLink to="/teacher/sessions">오늘 수업 · 계획</NavLink>
             <NavLink to="/teacher/devices">태블릿 · 학생 인/아웃</NavLink>
             <NavLink to="/teacher/materials">PDF 교재함</NavLink>
             <NavLink to="/teacher/blocks">블록 보관함</NavLink>

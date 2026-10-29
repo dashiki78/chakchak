@@ -15,6 +15,8 @@ import { blockRoutes } from './routes/blocks.js';
 import { inkRoutes } from './routes/ink.js';
 import { learnRoutes } from './routes/learn.js';
 import { deviceRoutes } from './routes/devices.js';
+import { sessionRoutes } from './routes/sessions.js';
+import { planRoutes } from './routes/plans.js';
 import { ObjectStorage } from './storage/s3.js';
 
 export interface AppDeps {
@@ -110,6 +112,8 @@ export async function buildApp({ env, pool, storage }: AppDeps): Promise<Fastify
   await app.register(inkRoutes);
   await app.register(learnRoutes);
   await app.register(deviceRoutes);
+  await app.register(sessionRoutes);
+  await app.register(planRoutes);
 
   app.get('/api/v1/health', async () => {
     const r = await pool.query<{ ok: number }>('select 1 as ok');
