@@ -33,6 +33,8 @@ import { audit } from '../lib/audit.js';
 import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
 import { loadOps } from '../ink/ops.js';
+import { createOrGetRequest, resolveRequestsForUnit } from '../help/service.js';
+import { currentContext } from './help.js';
 
 const execParam = z.object({ executionId: z.uuid() });
 const blockParam = z.object({ id: z.uuid() });
@@ -505,6 +507,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const body = SelfCheckRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
     let notify: { sessionId: string; studentId: string } | null = null;
+    let helpNotify: { helpRequestId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.selfCheck', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -536,6 +539,14 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           type: 'unit.self_checked',
           payload: { unitExecutionId: row.id, result: body.result, next: next!.status },
         });
+        // 강사 확인 대기로 들어가면 확인 요청(REVIEW)을 자동으로 올린다 (02 §6 requestKind, 02 §8 대기 측정)
+        if (next!.status === 'AWAITING_REVIEW') {
+          const ctx = await currentContext(c, p.academyId, p.studentId);
+          if (ctx && ctx.unitExecutionId === row.id) {
+            const r = await createOrGetRequest(c, p.academyId, ctx, 'SYSTEM', 'REVIEW');
+            if (r.created) helpNotify = { helpRequestId: r.row.id };
+          }
+        }
         const fresh = (await loadUnit(c, executionId))!;
         const out: UnitCommandResponse = {
           unit: await unitDto(c, p.academyId, fresh),
@@ -550,6 +561,12 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
         ...(notify as { sessionId: string; studentId: string }),
         reason: 'unit',
       });
+    if (notify && helpNotify)
+      app.realtime.notifyHelp({
+        ...(notify as { sessionId: string; studentId: string }),
+        helpRequestId: (helpNotify as { helpRequestId: string }).helpRequestId,
+        reason: 'request',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -560,6 +577,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const body = TeacherReviewRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
     let notify: { sessionId: string; studentId: string } | null = null;
+    let helpResolved = false;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.review', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -578,6 +596,14 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           row.current_attempt_id,
           body.result,
         ]);
+        const resolved = await resolveRequestsForUnit(
+          c,
+          p.academyId,
+          row.id,
+          p.membershipId,
+          `판정 ${body.result}`,
+        );
+        if (resolved.length) helpResolved = true;
         const blockCompleted = await applyStatus(c, row, next!);
         if (next!.newAttempt) await newAttemptIfNeeded(c, p.academyId, row, true);
         await audit(c, {
@@ -611,6 +637,12 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
       app.realtime.notifyActivity({
         ...(notify as { sessionId: string; studentId: string }),
         reason: 'unit',
+      });
+    if (notify && helpResolved)
+      app.realtime.notifyHelp({
+        ...(notify as { sessionId: string; studentId: string }),
+        helpRequestId: null,
+        reason: 'resolve',
       });
     return reply.status(result.status).send(result.body);
   });

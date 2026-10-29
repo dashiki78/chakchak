@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { BlockKind, BlockVersionStatus } from './blocks.js';
 import type { BlockActivityDto, UnitPolicyDto } from './learn.js';
 import type { LiveDeviceDto } from './realtime.js';
+import type { HelpRequestDto, InterventionDto } from './help.js';
 
 /** 05 lesson_sessions.status */
 export type SessionStatus = 'SCHEDULED' | 'LIVE' | 'ENDED';
@@ -215,6 +216,14 @@ export interface LiveStudentDto {
   planStatus: PlanStatus;
   /** 강사 확인을 기다리는 단위 수행 */
   awaitingReview: boolean;
+  /** 활성 도움/확인 요청 (오래된 것부터) */
+  helpRequests: HelpRequestDto[];
+  /** 지금 이 학생을 지도 중인 구간 */
+  intervention: InterventionDto | null;
+  /** 오늘 이 학생에게 실제 지도한 누적 초 (끝난 구간 + 진행 중) */
+  interventionSeconds: number;
+  /** 오늘 지도 구간 수 */
+  interventionCount: number;
 }
 
 export interface LiveSessionResponse {
@@ -226,5 +235,9 @@ export interface LiveSessionResponse {
     durationMinutes: number;
   };
   students: LiveStudentDto[];
+  /** 요청 대기열 (활성, 오래된 것부터) */
+  queue: HelpRequestDto[];
+  /** 지금 로그인한 강사의 열린 지도 */
+  myIntervention: InterventionDto | null;
   serverTime: string;
 }

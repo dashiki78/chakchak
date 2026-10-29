@@ -15,6 +15,8 @@ export async function purgeAcademies(admin: pg.Pool, academyIds: string[]): Prom
   const tables = [
     'learning_events',
     'audit_events',
+    'teaching_interventions',
+    'help_requests',
     'command_receipts',
     'attempts',
     'unit_executions',

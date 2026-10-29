@@ -12,6 +12,7 @@ import { api, ApiError } from '../api/client';
 import { assetUrl } from '../api/assets';
 import { SaveStatus } from '../components/SaveStatus';
 import { ConceptActivity, VideoActivity } from './BlockActivities';
+import { HelpButton } from '../components/HelpButton';
 import { useAuth } from '../auth/AuthProvider';
 import { useRealtimeChannel } from '../realtime/client';
 import { InkCanvas, type InkTool } from '../ink/InkCanvas';
@@ -367,6 +368,7 @@ export function LearnPage() {
         <section className="panel answer-sheet">
           <div className="topbar">
             <h2>정답을 보고 스스로 채점하세요</h2>
+            <HelpButton studentId={studentId} compact />
             {answer && (
               <button onClick={() => setShowAnswer((v) => !v)}>
                 {showAnswer ? '정답 숨기기' : '정답 겹쳐 보기'}
@@ -421,6 +423,7 @@ export function LearnPage() {
       {unit.status === 'AWAITING_REVIEW' && (
         <section className="panel answer-sheet">
           <h2>선생님 확인을 기다리는 중</h2>
+          <HelpButton studentId={studentId} compact />
           <p className="muted small">
             자가채점 결과:{' '}
             {unit.attempt.selfResult === 'CORRECT'
@@ -443,9 +446,7 @@ export function LearnPage() {
           <button className="primary big" disabled={!canComplete} onClick={() => void complete()}>
             {busy === 'complete' ? '확인 중…' : '다 풀었어요'}
           </button>
-          <button className="big" disabled title="질문 기능은 다음 단계(M4)에서 열립니다">
-            ✋ 선생님
-          </button>
+          <HelpButton studentId={studentId} />
           {!canComplete &&
             writable &&
             ink.strokes.length > 0 &&

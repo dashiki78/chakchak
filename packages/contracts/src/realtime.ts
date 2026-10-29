@@ -78,6 +78,15 @@ export type RealtimeServerEvent =
       online: boolean;
       at: string;
     }
+  | {
+      type: 'help.changed';
+      sessionId: string;
+      studentId: string;
+      helpRequestId: string | null;
+      /** request·acknowledge·service·resolve·cancel·intervention */
+      reason: string;
+      at: string;
+    }
   | { type: 'device.assignment_changed'; deviceId: string; at: string }
   | { type: 'ping'; at: number };
 

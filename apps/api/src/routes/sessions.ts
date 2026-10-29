@@ -22,6 +22,7 @@ import { audit } from '../lib/audit.js';
 import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
 import { loadCurrentActivity } from './learn.js';
+import { listInterventions, listRequests } from '../help/service.js';
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -289,9 +290,12 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           WHERE ss.session_id = $1 ORDER BY s.display_name`,
         [id],
       );
+      const queue = await listRequests(c, { sessionId: id, activeOnly: true });
+      const interventions = await listInterventions(c, { sessionId: id });
       const students: LiveStudentDto[] = [];
       for (const x of st.rows) {
         const act = await loadCurrentActivity(c, p.academyId, x.student_id);
+        const mine = interventions.filter((i) => i.studentId === x.student_id);
         const recent = x.last_seen_at ? Date.now() - x.last_seen_at.getTime() < 60_000 : false;
         students.push({
           sessionStudentId: x.session_student_id,
@@ -310,6 +314,10 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           outline: act.session?.id === id ? act.outline : [],
           planStatus: x.plan_status,
           awaitingReview: x.awaiting,
+          helpRequests: queue.filter((q) => q.studentId === x.student_id),
+          intervention: mine.find((i) => i.endedAt === null) ?? null,
+          interventionSeconds: mine.reduce((sum, i) => sum + i.durationSeconds, 0),
+          interventionCount: mine.length,
         });
       }
       return {
@@ -321,6 +329,11 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           durationMinutes: row.duration_minutes,
         },
         students,
+        queue,
+        myIntervention:
+          interventions.find(
+            (i) => i.endedAt === null && i.teacherMembershipId === p.membershipId,
+          ) ?? null,
         serverTime: new Date().toISOString(),
       };
     });

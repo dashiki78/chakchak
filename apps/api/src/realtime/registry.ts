@@ -69,6 +69,25 @@ export class RealtimeRegistry {
     this.publish(`student:${e.studentId}`, event);
   }
 
+  /** 도움 요청·지도 구간이 바뀌었음을 알린다 (DB 커밋 뒤). */
+  notifyHelp(e: {
+    sessionId: string;
+    studentId: string;
+    helpRequestId: string | null;
+    reason: string;
+  }): void {
+    const event: RealtimeServerEvent = {
+      type: 'help.changed',
+      sessionId: e.sessionId,
+      studentId: e.studentId,
+      helpRequestId: e.helpRequestId,
+      reason: e.reason,
+      at: new Date().toISOString(),
+    };
+    this.publish(`session:${e.sessionId}`, event);
+    this.publish(`student:${e.studentId}`, event);
+  }
+
   /** ink op 커밋 뒤: 문서 구독자에게 방송하고, 첫 획이면 활동 변경도 알린다. */
   afterInkCommit(
     p: Principal,

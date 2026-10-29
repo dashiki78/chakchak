@@ -1149,3 +1149,53 @@ textarea {
     position: static;
   }
 }
+
+/* ---- M4-2: 도움 요청·지도 ---- */
+.help-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #f5dfb8;
+  background: #fff4e5;
+  font-size: 15px;
+}
+.help-bar.in-service {
+  border-color: #cde9da;
+  background: #e7f5ee;
+}
+.help-bar[data-help='ACKNOWLEDGED'] {
+  border-color: #d9dffb;
+  background: #eef2ff;
+}
+.help-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.help-item.serving {
+  border-color: var(--teal);
+  background: var(--pale);
+}
+.help-item.overdue {
+  border-color: #f0c9a0;
+  background: #fffaf3;
+}
+.help-actions {
+  gap: 4px;
+}
+.serving-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--teal);
+  background: var(--pale);
+}

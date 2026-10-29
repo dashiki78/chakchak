@@ -21,6 +21,7 @@ import { planRoutes } from './routes/plans.js';
 import { setUnitRoutes } from './routes/set-units.js';
 import { RealtimeRegistry } from './realtime/registry.js';
 import { realtimeRoutes } from './realtime/ws.js';
+import { helpRoutes } from './routes/help.js';
 import { ObjectStorage } from './storage/s3.js';
 
 export interface AppDeps {
@@ -124,6 +125,7 @@ export async function buildApp({ env, pool, storage }: AppDeps): Promise<Fastify
   await app.register(planRoutes);
   await app.register(setUnitRoutes);
   await app.register(realtimeRoutes);
+  await app.register(helpRoutes);
 
   app.get('/api/v1/health', async () => {
     const r = await pool.query<{ ok: number }>('select 1 as ok');

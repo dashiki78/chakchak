@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type {
   BlockCommandResponse,
+  HelpRequestDto,
+  InterventionDto,
   LiveSessionResponse,
   LiveStudentDto,
   UnitCommandResponse,
@@ -48,6 +50,11 @@ export function SessionLivePage() {
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const rtState = useRealtimeState();
   const timer = useRef<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -77,7 +84,8 @@ export function SessionLivePage() {
   }, [load]);
   useRealtimeChannel(sessionId ? `session:${sessionId}` : null, (e) => {
     if (e.type === 'activity.changed' && e.reason === 'stroke') return; // 획은 카드가 직접 받는다
-    if (e.type === 'activity.changed' || e.type === 'presence.changed') scheduleLoad();
+    if (e.type === 'activity.changed' || e.type === 'presence.changed' || e.type === 'help.changed')
+      scheduleLoad();
   });
   useEffect(() => {
     if (rtState === 'OPEN') void load();
@@ -105,6 +113,41 @@ export function SessionLivePage() {
         'POST',
         `/units/${u.executionId}/review`,
         { expectedRevision: fresh.unit.revision, result },
+        { idempotencyKey: crypto.randomUUID() },
+      );
+    });
+  const helpCmd = (r: HelpRequestDto, cmd: 'ack' | 'promise' | 'resolve') =>
+    run(`help:${r.id}`, async () => {
+      if (cmd === 'resolve')
+        await api(
+          'POST',
+          `/help-requests/${r.id}/resolve`,
+          {},
+          { idempotencyKey: crypto.randomUUID() },
+        );
+      else
+        await api(
+          'POST',
+          `/help-requests/${r.id}/acknowledge`,
+          cmd === 'promise' ? { promiseInMinutes: 5 } : {},
+          { idempotencyKey: crypto.randomUUID() },
+        );
+    });
+  const startIntervention = (s: LiveStudentDto, helpRequestId?: string) =>
+    run(`serve:${s.studentId}`, async () => {
+      await api<InterventionDto>(
+        'POST',
+        '/interventions/start',
+        { studentId: s.studentId, ...(helpRequestId ? { helpRequestId } : {}) },
+        { idempotencyKey: crypto.randomUUID() },
+      );
+    });
+  const endIntervention = (i: InterventionDto, result: 'RESOLVED' | 'CONTINUE' | 'DEFERRED') =>
+    run(`end:${i.id}`, async () => {
+      await api<InterventionDto>(
+        'POST',
+        `/interventions/${i.id}/end`,
+        { result },
         { idempotencyKey: crypto.randomUUID() },
       );
     });
@@ -188,6 +231,29 @@ export function SessionLivePage() {
         </div>
       </div>
       {notice && <p className="error">{notice}</p>}
+      {data.myIntervention && (
+        <div className="serving-bar" data-serving={data.myIntervention.studentId}>
+          <strong>지도 중: {data.myIntervention.studentName}</strong>
+          <span className="muted small">
+            {' '}
+            · {fmtSec((now - new Date(data.myIntervention.startedAt).getTime()) / 1000)}
+          </span>
+          <button
+            className="small-cmd primary"
+            disabled={busy !== null}
+            onClick={() => void endIntervention(data.myIntervention!, 'RESOLVED')}
+          >
+            지도 끝 · 해결
+          </button>
+          <button
+            className="small-cmd"
+            disabled={busy !== null}
+            onClick={() => void endIntervention(data.myIntervention!, 'CONTINUE')}
+          >
+            지도 끝 · 계속 기다림
+          </button>
+        </div>
+      )}
 
       <div className="live-grid">
         <div className="live-main">
@@ -213,7 +279,14 @@ export function SessionLivePage() {
               ) : (
                 <p className="muted">문제 풀이 중이 아닙니다.</p>
               )}
-              <StudentActions s={sel} busy={busy} review={review} blockCmd={blockCmd} />
+              <StudentActions
+                s={sel}
+                busy={busy}
+                review={review}
+                blockCmd={blockCmd}
+                serve={(x) => void startIntervention(x)}
+                endServe={(i, r) => void endIntervention(i, r)}
+              />
             </section>
           )}
           <div className="live-cards">
@@ -226,6 +299,8 @@ export function SessionLivePage() {
                 busy={busy}
                 review={review}
                 blockCmd={blockCmd}
+                serve={(x) => void startIntervention(x)}
+                endServe={(i, r) => void endIntervention(i, r)}
               />
             ))}
             {data.students.length === 0 && (
@@ -235,6 +310,90 @@ export function SessionLivePage() {
         </div>
         <aside className="panel live-queue">
           <h2>대기열</h2>
+          {data.queue.length > 0 && (
+            <div className="queue-group help-queue" data-count={data.queue.length}>
+              <h3>
+                질문·확인 요청 <span className="badge warn">{data.queue.length}</span>
+              </h3>
+              <ul>
+                {data.queue.map((r) => {
+                  const waited = (now - new Date(r.requestedAt).getTime()) / 1000;
+                  const overdue =
+                    r.promisedAt && !r.serviceStartedAt && new Date(r.promisedAt).getTime() < now;
+                  const st = data.students.find((x) => x.studentId === r.studentId);
+                  return (
+                    <li
+                      key={r.id}
+                      className={`help-item ${r.status === 'IN_SERVICE' ? 'serving' : ''} ${overdue ? 'overdue' : ''}`}
+                      data-request={r.id}
+                    >
+                      <div>
+                        <button className="small-link" onClick={() => setSelected(r.studentId)}>
+                          {r.studentName}
+                        </button>{' '}
+                        <span className={`badge ${r.kind === 'REVIEW' ? '' : 'warn'}`}>
+                          {r.kind === 'REVIEW' ? '확인' : '질문'}
+                        </span>{' '}
+                        <span className="muted small">{r.label}</span>
+                      </div>
+                      <div className="muted small">
+                        {r.status === 'IN_SERVICE'
+                          ? `지도 중 (${r.servingTeacherName ?? ''})`
+                          : `${fmtSec(waited)} 대기${r.status === 'ACKNOWLEDGED' ? ' · 읽음' : ''}`}
+                        {r.promisedAt && !r.serviceStartedAt && (
+                          <span className={overdue ? 'error' : ''}>
+                            {' '}
+                            · 약속{' '}
+                            {new Date(r.promisedAt).toLocaleTimeString('ko-KR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                            {overdue && ' 초과'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="row help-actions">
+                        {r.status === 'OPEN' && (
+                          <button
+                            className="small-cmd"
+                            disabled={busy !== null}
+                            onClick={() => void helpCmd(r, 'ack')}
+                          >
+                            읽음
+                          </button>
+                        )}
+                        {r.status !== 'IN_SERVICE' && (
+                          <button
+                            className="small-cmd"
+                            disabled={busy !== null}
+                            onClick={() => void helpCmd(r, 'promise')}
+                          >
+                            5분 뒤 약속
+                          </button>
+                        )}
+                        {r.status !== 'IN_SERVICE' && st && (
+                          <button
+                            className="small-cmd primary"
+                            disabled={busy !== null}
+                            onClick={() => void startIntervention(st, r.id)}
+                          >
+                            지도 시작
+                          </button>
+                        )}
+                        <button
+                          className="small-cmd"
+                          disabled={busy !== null}
+                          onClick={() => void helpCmd(r, 'resolve')}
+                        >
+                          해결
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           <QueueGroup title="확인 요청" items={queue.review} onPick={setSelected} badge="warn" />
           <QueueGroup title="수행 과제 없음" items={queue.idle} onPick={setSelected} badge="warn" />
           <QueueGroup title="연결 끊김" items={queue.offline} onPick={setSelected} badge="" />
@@ -247,7 +406,7 @@ export function SessionLivePage() {
           <QueueGroup title="계획 미게시" items={queue.noPlan} onPick={setSelected} badge="" />
           <QueueGroup title="오늘 활동 완료" items={queue.done} onPick={setSelected} badge="ok" />
           <p className="muted small">
-            질문 버튼·질문 대기열·재방문 약속은 다음 단계(M4-2)에서 열립니다.
+            ‘읽음’과 ‘지도 시작’은 다른 기록입니다. 대기 시간은 실제 지도 시작까지 잽니다.
           </p>
         </aside>
       </div>
@@ -299,6 +458,8 @@ function StudentCard({
   busy,
   review,
   blockCmd,
+  serve,
+  endServe,
 }: {
   s: LiveStudentDto;
   selected: boolean;
@@ -306,6 +467,8 @@ function StudentCard({
   busy: string | null;
   review: (s: LiveStudentDto, r: 'PASSED' | 'RETRY' | 'DEFERRED') => void;
   blockCmd: (s: LiveStudentDto, c: 'start' | 'complete' | 'defer') => void;
+  serve: (s: LiveStudentDto) => void;
+  endServe: (i: InterventionDto, r: 'RESOLVED' | 'CONTINUE' | 'DEFERRED') => void;
 }) {
   const a = s.activity;
   const u = a?.unit ?? null;
@@ -326,6 +489,10 @@ function StudentCard({
             <span className="badge">태블릿 없음</span>
           )}
           {s.awaitingReview && <span className="badge warn">확인 요청</span>}
+          {s.helpRequests.some((r) => r.kind === 'HELP') && (
+            <span className="badge warn">✋ 질문</span>
+          )}
+          {s.intervention && <span className="badge draft">지도 중</span>}
         </span>
       </div>
       <div className="muted small live-status">
@@ -370,7 +537,20 @@ function StudentCard({
           </div>
         )}
       </div>
-      <StudentActions s={s} busy={busy} review={review} blockCmd={blockCmd} compact />
+      <StudentActions
+        s={s}
+        busy={busy}
+        review={review}
+        blockCmd={blockCmd}
+        serve={serve}
+        endServe={endServe}
+        compact
+      />
+      {s.interventionCount > 0 && (
+        <span className="muted small">
+          오늘 지도 {s.interventionCount}회 · {fmtSec(s.interventionSeconds)}
+        </span>
+      )}
     </section>
   );
 }
@@ -380,20 +560,64 @@ function StudentActions({
   busy,
   review,
   blockCmd,
+  serve,
+  endServe,
   compact,
 }: {
   s: LiveStudentDto;
   busy: string | null;
   review: (s: LiveStudentDto, r: 'PASSED' | 'RETRY' | 'DEFERRED') => void;
   blockCmd: (s: LiveStudentDto, c: 'start' | 'complete' | 'defer') => void;
+  serve: (s: LiveStudentDto) => void;
+  endServe: (i: InterventionDto, r: 'RESOLVED' | 'CONTINUE' | 'DEFERRED') => void;
   compact?: boolean;
 }) {
   const a = s.activity;
-  if (!a) return null;
-  const u = a.unit;
   const cls = compact ? 'small-cmd' : '';
+  const serving = s.intervention;
+  if (!a)
+    return (
+      <div className="row live-actions">
+        {serving ? (
+          <button
+            className={`${cls} primary`}
+            disabled={busy !== null}
+            onClick={() => endServe(serving, 'RESOLVED')}
+          >
+            지도 끝
+          </button>
+        ) : (
+          <button className={cls} disabled={busy !== null} onClick={() => serve(s)}>
+            지도 시작
+          </button>
+        )}
+      </div>
+    );
+  const u = a.unit;
   return (
     <div className="row live-actions">
+      {serving ? (
+        <>
+          <button
+            className={`${cls} primary`}
+            disabled={busy !== null}
+            onClick={() => endServe(serving, 'RESOLVED')}
+          >
+            지도 끝 · 해결
+          </button>
+          <button
+            className={cls}
+            disabled={busy !== null}
+            onClick={() => endServe(serving, 'CONTINUE')}
+          >
+            지도 끝 · 계속
+          </button>
+        </>
+      ) : (
+        <button className={cls} disabled={busy !== null} onClick={() => serve(s)}>
+          지도 시작
+        </button>
+      )}
       {u && (u.status === 'AWAITING_REVIEW' || u.status === 'SELF_CHECK') && (
         <>
           <button
@@ -432,6 +656,12 @@ function StudentActions({
       </button>
     </div>
   );
+}
+
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  return `${m}:${(s % 60).toString().padStart(2, '0')}`;
 }
 
 /** 학생 필기 실시간 보기 (읽기 전용). 문서의 모든 레이어를 보여 준다. */

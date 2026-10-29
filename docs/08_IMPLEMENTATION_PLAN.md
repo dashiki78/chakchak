@@ -1,6 +1,6 @@
 # 08. 구현 순서와 작업 목록
 
-현재 상태: M0~M3 완료, M4 진행 중(M4-1 실시간 기반·강사 라이브 완료, 2026-10-29). reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
+현재 상태: M0~M3 완료, M4 진행 중(M4-1 실시간, M4-2 도움 요청·지도 완료, 2026-10-29). reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
 
 ## M0. 저장소·실행 기반 — 완료 (2026-10-27)
 
@@ -98,11 +98,14 @@ M3 완료 조건: PLAN-01/02·GRADE-03 통과(위). 네 블록 혼합 수업 2�
 
 미검증: SYNC-02(30초 단절 후 재연결 중복/유실 없음)·SYNC-04(서버 재시작)는 M4-4에서 실제 두 브라우저로, INK-06 writer lease는 M4-3.
 
-### M4-2. 도움 요청·지도·판정
+### M4-2. 도움 요청·지도·판정 — 완료 (2026-10-29)
 
-- [ ] 한 번 도움 요청, 자동 맥락, 중복 방지·취소·대기열.
-- [ ] 지도 시작/종료, 재방문 약속, 통과/재시도/이월 (라이브 화면 통합).
-- [ ] 계획·실제 개입 시간 기록 (M3-4 이관).
+- [x] 한 번 도움 요청, 자동 맥락, 중복 방지·취소·대기열. → `POST /help-requests`(본문 없음, 서버가 현재 블록·단위·시도·상태를 context_snapshot과 라벨 ‘블록 · 단위 · 상태’로 첨부, kind는 확인 대기면 REVIEW 아니면 HELP), 같은 학생·단위의 활성 요청은 partial unique로 하나(중복 클릭은 기존 요청 200), 취소는 OPEN/ACKNOWLEDGED만(지도 중 409), `GET /me/help-requests`, 강사 `GET /sessions/:id/help-requests`. 라이브 대기열에 질문/확인·라벨·대기 시간·읽음·약속·초과 표시. 0004 마이그레이션(help_requests·teaching_interventions)
+- [x] 지도 시작/종료, 재방문 약속, 통과/재시도/이월. → `acknowledge{promiseInMinutes?}`(읽음·약속, 대기 종료 아님), `POST /interventions/start`(실제 지도 시작, 활성 요청 자동 연결·IN_SERVICE, 강사당 열린 지도 하나: 다른 학생 지도 중이면 SWITCHED로 종료), `/interventions/:id/end{RESOLVED|CONTINUE|DEFERRED}`(해결이면 요청 RESOLVED, 계속이면 ACKNOWLEDGED), `resolve`. 강사 판정(review)은 그 단위의 활성 요청을 ‘판정 X’로 해결. 확인 대기 전이 시 SYSTEM이 REVIEW 요청 자동 생성(02 §8 대기 측정)
+- [x] 계획·실제 개입 시간 기록 (M3-4 이관). → teaching_interventions.started_at/ended_at, `GET /sessions/:id/interventions`, 라이브 카드에 ‘오늘 지도 m:ss’, 요청 DTO에 waitingSeconds(요청→첫 지도 시작/취소)·overdueSeconds(약속 초과). 계획 시간은 plan_blocks.estimated_minutes
+- [x] 태블릿 바(03 §7). → ‘✋ 선생님’ 한 번 → ‘요청했어요 · m:ss 대기 · 취소’ → ‘선생님이 확인했어요 · HH:MM쯤 오실 거예요’ → ‘선생님이 함께 보는 중’. help.changed 푸시로 즉시 반영. 문제·자가채점·확인 대기·영상 화면에 표시
+
+통과: HELP-01(자동 첨부·중복 1개·취소·재요청), HELP-02(다음 단위로 넘어가도 요청 대상 불변, 새 단위 요청 별도), 02 §8 시각 분리, 강사당 열린 지도 하나, 타 학원·타 학생 404. 실행 명령: `pnpm -F @chakchak/api test:integration`(66개 중 help.test.ts 5개), `pnpm test:e2e`(7개 중 m4-help.spec.ts: 태블릿 ✋ → 대기열 → 읽음·약속 → 지도 시작 → 해결, 모두 6초 내 푸시).
 
 ### M4-3. 교사 첨삭 레이어·writer lease
 
@@ -156,3 +159,4 @@ M3 완료 조건: PLAN-01/02·GRADE-03 통과(위). 네 블록 혼합 수업 2�
 | 2026-10-29 | M3-2 | 개념 설명·동영상 블록 제작/설정/게시(영상 업로드·YouTube·구간), 강사의 설명 시작/종료·완료 명령, 학생 영상 위치 저장·복원·완료·실패 기록, 단위 없는 블록의 현재 활동 규칙과 학생 화면, 영상 자산 학생 접근 범위, 0003 progress 컬럼 | 통합 51(신규 5), E2E 4(신규 m3-concept-video: 실제 WebM 재생·구간 끝·복원), 단위 22, typecheck/lint, 스크린샷 | M3-3 독립 세트(GRADE-03), 네 종류 혼합 수업 2개 실행(PLAN-01 전체), YouTube 수동 확인 |
 | 2026-10-29 | M3-3 | 독립 세트 단위 편집 API(페이지·묶음·라벨·순서·삭제·문항 목록), 단위별 정답·게시, 학생 단위 위치·순차 진행, 블록 이월, 세트 편집 화면(pdf.js 페이지 렌더 업로드, 크롭 합성), 완료 전 revision 재조회 | 통합 55(신규 4: 네 종류 혼합 계획 2개 API 수행 포함), E2E 5(신규 m3-independent-set), 단위 22, typecheck/lint, 스크린샷 | M4 실시간 모니터링·첨삭·질문(+개입 시간 기록) |
 | 2026-10-29 | M4-1 | WebSocket 실시간(인증·채널별 권한·ink op 양방향·ACK·catch-up·활동/presence/할당 변경 방송·권한 철회 시 종료), 강사 라이브 화면(카드·작성 중 필기·대기열·판정/블록 명령), 태블릿·학생 화면 푸시 전환, 연결 상태 배지 | 통합 61(신규 realtime 6), E2E 6(신규 m4-live; m2 WS 차단 보강), 단위 22, typecheck/lint | M4-2 도움 요청·지도·개입 시간, M4-3 첨삭·lease, M4-4 재연결/재시작 |
+| 2026-10-29 | M4-2 | help_requests·teaching_interventions(0004), 학생 한 번 누르기·자동 맥락·중복 방지·취소, 강사 읽음·약속·지도 시작/종료·해결, 확인 대기 자동 REVIEW 요청·판정 시 해결, 대기/초과/지도 시간 계산, 라이브 대기열·지도 중 바·카드 배지, 태블릿 도움 바, help.changed 푸시 | 통합 66(신규 help 5), E2E 7(신규 m4-help), 단위 22, typecheck/lint | M4-3 교사 첨삭 레이어·writer lease, M4-4 재연결/재시작 검증 |

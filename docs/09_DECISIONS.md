@@ -163,6 +163,15 @@ ADR 번호 / 날짜:
 - 검증/되돌리기 방법: apps/api/test/integration/realtime.test.ts(실제 ws 연결: 4401, 채널 권한, ACK·방송·자기 제외, 중복 미방송, HTTP 방송, catch-up, 활동 알림, 4001 종료), tests/e2e/m4-live.spec.ts. 되돌릴 경우 WS 라우트 등록을 빼면 HTTP·폴링만으로 동작한다.
 - 상태: 채택
 
+### ADR-011 / 2026-10-29: 도움 요청의 종류·중복·지도 구간 규칙
+
+- 문제: M4-2에서 (1) 요청 종류(HELP/REVIEW)를 누가 정할지, (2) 중복 요청의 기준, (3) 읽음·약속·지도 시작·해결의 시각과 상태 전이, (4) 강사가 여러 학생을 오갈 때 지도 구간 처리, (5) 강사 판정과 요청 해결의 관계를 정해야 했다.
+- 선택한 방법: (1) 학생은 종류를 고르지 않는다. 현재 단위가 확인 대기(AWAITING_REVIEW)면 REVIEW, 아니면 HELP. 확인 대기로 전이하는 순간 서버(SYSTEM)가 REVIEW 요청을 자동으로 만들어 대기 시간을 재기 시작하고, 학생이 ✋를 눌러도 같은 요청을 돌려준다. (2) 같은 학생·같은 단위(단위가 없는 블록은 같은 블록)의 활성(OPEN/ACKNOWLEDGED/IN_SERVICE) 요청은 partial unique index로 하나다. 요청은 unit_execution_id·attempt_id·context_snapshot을 고정하므로 학생이 다음 단위로 넘어가거나 대체학습으로 바뀌어도 대상이 바뀌지 않는다(HELP-02). (3) acknowledge는 acknowledged_at·promised_at만 기록하고 status를 ACKNOWLEDGED로 바꾼다. 대기(waitingSeconds)는 requested_at부터 service_started_at(또는 취소)까지이며 읽음으로 끝나지 않는다(02 §8). 지도 시작이 service_started_at을 찍고 IN_SERVICE로 바꾼다. 해결은 강사의 명시적 resolve 또는 지도 종료 RESOLVED 또는 그 단위의 판정으로만 일어난다. 취소는 OPEN/ACKNOWLEDGED에서만 학생이 할 수 있다. (4) teaching_interventions는 강사당 열린 구간 하나(partial unique). 다른 학생의 지도를 시작하면 이전 구간을 SWITCHED로 자동 종료하고, 그 요청은 ACKNOWLEDGED로 돌아간다. 요청 없이도 지도 구간을 시작할 수 있다(강사가 먼저 다가간 경우). (5) 강사 판정(PASSED/RETRY/DEFERRED)은 그 단위의 활성 요청을 ‘판정 X’로 해결하고 열린 지도 구간을 RESOLVED로 닫는다.
+- 대안과 선택 이유: 학생에게 ‘질문/확인’ 선택을 맡기면 02 §6에 어긋난다. 확인 대기를 요청으로 올리지 않으면 라이브 대기열과 02 §8의 대기 지표가 확인 요청을 놓친다. 지도 구간을 여러 개 동시에 열면 실제 개입 시간이 중복 집계된다.
+- 제품 요구사항에 미치는 영향: 조건 7(한 번 누르기, 자동 첨부)을 그대로 지킨다. 대체학습 중 재개입·복귀(M5)는 이 요청의 origin 단위를 바꾸지 않는 전제로 설계한다.
+- 검증/되돌리기 방법: apps/api/test/integration/help.test.ts, tests/e2e/m4-help.spec.ts. 되돌릴 경우 0004 down과 이 ADR ‘대체됨’ 표시.
+- 상태: 채택
+
 ## F. 기술 참고 자료
 
 설계 시 확인한 1차 자료. 버전/배포 API는 구현 당시 다시 확인한다.

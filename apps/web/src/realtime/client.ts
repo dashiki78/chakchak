@@ -215,6 +215,8 @@ function channelOf(e: RealtimeServerEvent): string | null {
       return e.sessionId ? `session:${e.sessionId}` : null;
     case 'presence.changed':
       return e.sessionId ? `session:${e.sessionId}` : null;
+    case 'help.changed':
+      return `session:${e.sessionId}`;
     case 'device.assignment_changed':
       return `device:${e.deviceId}`;
     default:
@@ -226,10 +228,12 @@ export const realtime = new RealtimeClient();
 
 /** activity.changed는 session 채널과 student 채널 양쪽으로 오므로 student 채널 핸들러에도 전달한다. */
 realtime.onAny((e) => {
-  if (e.type === 'activity.changed') realtimeDispatchStudent(e);
+  if (e.type === 'activity.changed' || e.type === 'help.changed') realtimeDispatchStudent(e);
 });
 const studentHandlers = new Map<string, Set<Handler>>();
-function realtimeDispatchStudent(e: Extract<RealtimeServerEvent, { type: 'activity.changed' }>) {
+function realtimeDispatchStudent(
+  e: Extract<RealtimeServerEvent, { type: 'activity.changed' | 'help.changed' }>,
+) {
   for (const fn of studentHandlers.get(`student:${e.studentId}`) ?? []) fn(e);
 }
 

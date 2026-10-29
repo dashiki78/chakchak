@@ -92,6 +92,8 @@ async function prepareStudent(request: APIRequestContext) {
         studentId,
       ]);
       await c.query(`DELETE FROM device_assignments WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM teaching_interventions WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM help_requests WHERE student_id = $1`, [studentId]);
       await c.query(
         `DELETE FROM attempts WHERE unit_execution_id IN (SELECT ue.id FROM unit_executions ue JOIN block_executions be ON be.id = ue.block_execution_id JOIN session_students ss ON ss.id = be.session_student_id WHERE ss.student_id = $1)`,
         [studentId],

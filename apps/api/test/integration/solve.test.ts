@@ -375,12 +375,17 @@ describe('학생 풀이: 필기 → 다 풀었어요 → 정답 → 자가채점
       `SELECT type FROM learning_events WHERE academy_id = $1 AND student_id = $2 ORDER BY id`,
       [A, fa.students[2]!.id],
     );
+    // 확인 대기 진입 시 REVIEW 요청이 자동 생성·판정으로 해결된다 (M4-2). 단위 이벤트 순서는 그대로다.
     expect(events.rows.map((e) => e.type)).toEqual([
       'unit.complete_requested',
       'unit.self_checked',
+      'help.review_requested',
+      'help.resolved',
       'unit.reviewed',
       'unit.complete_requested',
       'unit.self_checked',
+      'help.review_requested',
+      'help.resolved',
       'unit.reviewed',
     ]);
   });

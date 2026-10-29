@@ -160,6 +160,8 @@ export async function createFixtureStudent(
     try {
       await c.query('BEGIN');
       await c.query(`DELETE FROM device_assignments WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM teaching_interventions WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM help_requests WHERE student_id = $1`, [studentId]);
       await c.query(
         `UPDATE unit_executions SET current_attempt_id = NULL WHERE block_execution_id IN
           (SELECT be.id FROM block_executions be JOIN session_students ss ON ss.id = be.session_student_id WHERE ss.student_id = $1)`,
