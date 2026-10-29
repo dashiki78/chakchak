@@ -15,7 +15,7 @@ export function ConceptActivity({
   onRefresh: () => Promise<void>;
 }) {
   useEffect(() => {
-    const t = window.setInterval(() => void onRefresh(), 4000);
+    const t = window.setInterval(() => void onRefresh(), 10_000); // 실시간 알림의 보조
     return () => window.clearInterval(t);
   }, [onRefresh]);
   const started = activity.status === 'ACTIVE';

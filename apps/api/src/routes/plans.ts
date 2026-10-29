@@ -423,7 +423,14 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
           payload: { planId: id, blocks: finalIds.length },
         });
       }
-      return loadPlan(c, p, id);
+      const out = await loadPlan(c, p, id);
+      if (published)
+        app.realtime.notifyActivity({
+          sessionId: plan.session_id,
+          studentId: plan.student_id,
+          reason: 'plan',
+        });
+      return out;
     });
   });
 
@@ -436,6 +443,7 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(req.params);
     const body = PublishPlanRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scope(p), key, 'plan.publish', { id, ...body }, async () => {
         const plan = await loadPlanRow(c, p, id, true);
@@ -497,9 +505,15 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
           type: 'plan.published',
           payload: { planId: id, blocks: rows.length },
         });
+        notify = { sessionId: plan.session_id, studentId: plan.student_id };
         return { status: 200, body: await loadPlan(c, p, id) };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'plan',
+      });
     return reply.status(result.status).send(result.body);
   });
 

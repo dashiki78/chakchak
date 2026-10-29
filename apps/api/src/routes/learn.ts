@@ -427,6 +427,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { executionId } = execParam.parse(req.params);
     const body = CompleteUnitRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.complete', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -485,9 +486,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           unit: await unitDto(c, p.academyId, fresh),
           blockCompleted: false,
         };
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: body2 };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'unit',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -497,6 +504,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { executionId } = execParam.parse(req.params);
     const body = SelfCheckRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.selfCheck', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -533,9 +541,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           unit: await unitDto(c, p.academyId, fresh),
           blockCompleted,
         };
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: out };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'unit',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -545,6 +559,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { executionId } = execParam.parse(req.params);
     const body = TeacherReviewRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.review', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -588,9 +603,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           unit: await unitDto(c, p.academyId, fresh),
           blockCompleted,
         };
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: out };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'unit',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -643,6 +664,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { id } = blockParam.parse(req.params);
     const body = BlockTeacherCommandRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'block.start', { id, ...body }, async () => {
         const row = await loadBlockExec(c, id, true);
@@ -667,9 +689,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
             payload: { blockExecutionId: id },
           });
         }
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'block',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -681,6 +709,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { id } = blockParam.parse(req.params);
     const body = BlockTeacherCommandRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'block.complete', { id, ...body }, async () => {
         const row = await loadBlockExec(c, id, true);
@@ -713,9 +742,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
             payload: { blockExecutionId: id },
           });
         }
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'block',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -751,7 +786,14 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           payload: { blockExecutionId: id, positionSec: body.positionSec },
         });
       }
-      return blockResponse((await loadBlockExec(c, id))!);
+      const out = blockResponse((await loadBlockExec(c, id))!);
+      if (row.status === 'NOT_STARTED')
+        app.realtime.notifyActivity({
+          sessionId: row.session_id,
+          studentId: p.studentId,
+          reason: 'video',
+        });
+      return out;
     });
   });
 
@@ -761,6 +803,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { id } = blockParam.parse(req.params);
     const body = VideoCompleteRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'video.complete', { id, ...body }, async () => {
         const row = await loadBlockExec(c, id, true);
@@ -790,9 +833,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
             payload: { blockExecutionId: id, positionSec: body.positionSec },
           });
         }
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'block',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -805,6 +854,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const { id } = blockParam.parse(req.params);
     const body = BlockTeacherCommandRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    let notify: { sessionId: string; studentId: string } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'block.defer', { id, ...body }, async () => {
         const row = await loadBlockExec(c, id, true);
@@ -841,9 +891,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
             payload: { blockExecutionId: id },
           });
         }
+        notify = { sessionId: row.session_id, studentId: row.student_id };
         return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
       }),
     );
+    if (notify)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'block',
+      });
     return reply.status(result.status).send(result.body);
   });
 }

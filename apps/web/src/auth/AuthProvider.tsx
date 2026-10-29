@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api, ApiError } from '../api/client';
+import { realtime } from '../realtime/client';
 
 export type Principal =
   | {
@@ -77,6 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       academyId,
     });
     setPrincipal(r.principal);
+    realtime.reconnectNow();
     return r.principal;
   }, []);
 
@@ -86,10 +88,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password,
     });
     setPrincipal(r.principal);
+    realtime.reconnectNow();
     return r.principal;
   }, []);
 
   const logout = useCallback(async () => {
+    realtime.disconnect();
     await api('POST', '/auth/logout');
     setPrincipal(null);
   }, []);

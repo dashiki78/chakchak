@@ -7,6 +7,8 @@ import {
   SessionListQuery,
   type Attendance,
   type ClassDto,
+  type LiveSessionResponse,
+  type LiveStudentDto,
   type PlanStatus,
   type SessionDto,
   type SessionListItemDto,
@@ -19,6 +21,7 @@ import { AppError, errors } from '../errors.js';
 import { audit } from '../lib/audit.js';
 import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
+import { loadCurrentActivity } from './learn.js';
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -255,6 +258,72 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
     const { id } = idParam.parse(req.params);
     return withTenantTx(app.pool, tenantOf(p), (c) => loadSession(c, p, id));
+  });
+
+  /** 강사 라이브 (03 §8): 학생별 현재 활동·기기 연결·확인 대기. 실시간 이벤트를 받으면 다시 읽는다. */
+  app.get('/api/v1/sessions/:id/live', async (req) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const { id } = idParam.parse(req.params);
+    return withTenantTx(app.pool, tenantOf(p), async (c): Promise<LiveSessionResponse> => {
+      const row = await loadSessionRow(c, p, id);
+      const st = await c.query<{
+        session_student_id: string;
+        student_id: string;
+        display_name: string;
+        grade: string | null;
+        plan_status: PlanStatus;
+        device_id: string | null;
+        device_name: string | null;
+        last_seen_at: Date | null;
+        awaiting: boolean;
+      }>(
+        `SELECT ss.id AS session_student_id, s.id AS student_id, s.display_name, s.grade, sp.status AS plan_status,
+                d.id AS device_id, d.name AS device_name, d.last_seen_at,
+                EXISTS (SELECT 1 FROM block_executions be JOIN unit_executions ue ON ue.block_execution_id = be.id
+                         WHERE be.session_student_id = ss.id AND ue.status = 'AWAITING_REVIEW') AS awaiting
+           FROM session_students ss
+           JOIN students s ON s.id = ss.student_id
+           JOIN student_plans sp ON sp.session_student_id = ss.id
+           LEFT JOIN device_assignments da ON da.student_id = s.id AND da.released_at IS NULL
+           LEFT JOIN devices d ON d.id = da.device_id
+          WHERE ss.session_id = $1 ORDER BY s.display_name`,
+        [id],
+      );
+      const students: LiveStudentDto[] = [];
+      for (const x of st.rows) {
+        const act = await loadCurrentActivity(c, p.academyId, x.student_id);
+        const recent = x.last_seen_at ? Date.now() - x.last_seen_at.getTime() < 60_000 : false;
+        students.push({
+          sessionStudentId: x.session_student_id,
+          studentId: x.student_id,
+          displayName: x.display_name,
+          grade: x.grade,
+          device: x.device_id
+            ? {
+                deviceId: x.device_id,
+                deviceName: x.device_name!,
+                online: app.realtime.isDeviceConnected(x.device_id) || recent,
+                lastSeenAt: x.last_seen_at?.toISOString() ?? null,
+              }
+            : null,
+          activity: act.session?.id === id ? act.activity : null,
+          outline: act.session?.id === id ? act.outline : [],
+          planStatus: x.plan_status,
+          awaitingReview: x.awaiting,
+        });
+      }
+      return {
+        session: {
+          id: row.id,
+          localDate: row.local_date,
+          status: row.status,
+          className: row.class_name,
+          durationMinutes: row.duration_minutes,
+        },
+        students,
+        serverTime: new Date().toISOString(),
+      };
+    });
   });
 
   /** 수업 만들기 (06 §2 POST /sessions). 담당은 요청한 강사(원장이면 반의 첫 담당 강사). 학생마다 빈 계획을 만든다. */

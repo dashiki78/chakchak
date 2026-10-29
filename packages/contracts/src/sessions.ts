@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { BlockKind, BlockVersionStatus } from './blocks.js';
-import type { UnitPolicyDto } from './learn.js';
+import type { BlockActivityDto, UnitPolicyDto } from './learn.js';
+import type { LiveDeviceDto } from './realtime.js';
 
 /** 05 lesson_sessions.status */
 export type SessionStatus = 'SCHEDULED' | 'LIVE' | 'ENDED';
@@ -200,4 +201,30 @@ export interface PastPlanDto {
   status: PlanStatus;
   blockCount: number;
   blockTitles: string[];
+}
+
+/** 강사 라이브 카드 (03 §8). 학생 DTO와 같은 활동 정보에 기기·대기 상태를 더한다. */
+export interface LiveStudentDto {
+  sessionStudentId: string;
+  studentId: string;
+  displayName: string;
+  grade: string | null;
+  device: LiveDeviceDto | null;
+  activity: BlockActivityDto | null;
+  outline: { blockExecutionId: string; blockKind: string; blockTitle: string; status: string }[];
+  planStatus: PlanStatus;
+  /** 강사 확인을 기다리는 단위 수행 */
+  awaitingReview: boolean;
+}
+
+export interface LiveSessionResponse {
+  session: {
+    id: string;
+    localDate: string;
+    status: SessionStatus;
+    className: string;
+    durationMinutes: number;
+  };
+  students: LiveStudentDto[];
+  serverTime: string;
 }

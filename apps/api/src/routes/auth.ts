@@ -52,8 +52,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/v1/auth/logout', async (req, reply) => {
     const p = req.principal;
-    if (p?.kind === 'MEMBER') await revokeMemberSession(app.pool, p.sessionId);
-    else if (p) await revokeDeviceSession(app.pool, p.deviceSessionId);
+    if (p?.kind === 'MEMBER') {
+      await revokeMemberSession(app.pool, p.sessionId);
+      app.realtime.dropMemberSession(p.sessionId);
+    } else if (p) {
+      await revokeDeviceSession(app.pool, p.deviceSessionId);
+      app.realtime.dropDeviceSession(p.deviceSessionId);
+    }
     clearAuthCookies(app, reply);
     return { ok: true };
   });

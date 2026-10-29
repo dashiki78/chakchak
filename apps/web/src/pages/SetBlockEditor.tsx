@@ -744,12 +744,24 @@ function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob> {
   );
 }
 
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const im = new Image();
-    im.crossOrigin = 'anonymous';
-    im.onload = () => resolve(im);
-    im.onerror = () => reject(new Error('문항 이미지를 불러오지 못했습니다.'));
-    im.src = url;
-  });
+/**
+ * 합성용 이미지는 캔버스에 그려야 하므로 CORS 응답이 필요하다. 같은 URL이 미리보기(<img>)로 먼저 캐시되면
+ * CORS 헤더 없는 캐시가 재사용돼 실패하므로 캐시를 거치지 않고 blob으로 받는다.
+ */
+async function loadImage(url: string): Promise<HTMLImageElement> {
+  const res = await fetch(url, { mode: 'cors', cache: 'no-store', credentials: 'omit' });
+  if (!res.ok) throw new Error('문항 이미지를 불러오지 못했습니다.');
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('문항 이미지를 불러오지 못했습니다.'));
+      im.src = objectUrl;
+    });
+  } finally {
+    // 디코딩이 끝난 뒤 해제해도 그려진 이미지는 유지된다
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  }
 }

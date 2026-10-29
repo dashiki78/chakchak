@@ -12,6 +12,8 @@ import { api, ApiError } from '../api/client';
 import { assetUrl } from '../api/assets';
 import { SaveStatus } from '../components/SaveStatus';
 import { ConceptActivity, VideoActivity } from './BlockActivities';
+import { useAuth } from '../auth/AuthProvider';
+import { useRealtimeChannel } from '../realtime/client';
 import { InkCanvas, type InkTool } from '../ink/InkCanvas';
 import { useInkDocument } from '../ink/useInkDocument';
 
@@ -32,6 +34,8 @@ const ANSWER_STYLE_COLOR = '#b3261e';
  * 하단 ‘다 풀었어요’ / ‘✋ 선생님’(M4). 채점 단계에서 정답이 겹침 패널로 열린다. 원래 풀이는 유지된다.
  */
 export function LearnPage() {
+  const { principal } = useAuth();
+  const studentId = principal?.kind === 'STUDENT' ? principal.studentId : null;
   const [data, setData] = useState<CurrentActivityResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bgUrl, setBgUrl] = useState<string | null>(null);
@@ -65,6 +69,10 @@ export function LearnPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  // 강사 판정·계획 변경·블록 종료가 서버에서 바뀌면 바로 다시 읽는다 (M4). 내 획(stroke)은 제외.
+  useRealtimeChannel(studentId ? `student:${studentId}` : null, (e) => {
+    if (e.type === 'activity.changed' && e.reason !== 'stroke') void load();
+  });
 
   // 단위가 바뀌면 보조 상태 초기화
   useEffect(() => {
@@ -340,7 +348,7 @@ export function LearnPage() {
           extraHeight={extraHeight}
           backgroundUrl={bgUrl}
           strokes={ink.strokes}
-          overlayStrokes={showAnswer ? answerStrokes : []}
+          overlayStrokes={showAnswer ? [...ink.otherStrokes, ...answerStrokes] : ink.otherStrokes}
           tool={tool}
           style={style}
           zoom={zoom}

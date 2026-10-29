@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
 import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
 import type { Pool } from 'pg';
@@ -18,6 +19,8 @@ import { deviceRoutes } from './routes/devices.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { planRoutes } from './routes/plans.js';
 import { setUnitRoutes } from './routes/set-units.js';
+import { RealtimeRegistry } from './realtime/registry.js';
+import { realtimeRoutes } from './realtime/ws.js';
 import { ObjectStorage } from './storage/s3.js';
 
 export interface AppDeps {
@@ -41,12 +44,16 @@ export async function buildApp({ env, pool, storage }: AppDeps): Promise<Fastify
 
   app.decorate('pool', pool);
   app.decorate('env', env);
+  const realtime = new RealtimeRegistry();
+  app.decorate('realtime', realtime);
+  app.addHook('onClose', async () => realtime.closeAll());
   const store = storage ?? new ObjectStorage(env);
   app.decorate('storage', store);
   // private 버킷·브라우저 직접 업로드 CORS. 로컬 개발·테스트 환경에서 멱등하게 보장한다.
   await store.ensureBucket(allowedOrigins(env));
 
   await app.register(cookie, { secret: env.SESSION_SECRET });
+  await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
   await app.register(cors, {
     origin: allowedOrigins(env),
     credentials: true,
@@ -116,6 +123,7 @@ export async function buildApp({ env, pool, storage }: AppDeps): Promise<Fastify
   await app.register(sessionRoutes);
   await app.register(planRoutes);
   await app.register(setUnitRoutes);
+  await app.register(realtimeRoutes);
 
   app.get('/api/v1/health', async () => {
     const r = await pool.query<{ ok: number }>('select 1 as ok');
@@ -130,5 +138,6 @@ declare module 'fastify' {
     pool: Pool;
     env: Env;
     storage: ObjectStorage;
+    realtime: RealtimeRegistry;
   }
 }

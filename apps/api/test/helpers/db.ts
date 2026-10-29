@@ -34,11 +34,11 @@ export async function purgeAcademies(admin: pg.Pool, academyIds: string[]): Prom
     'assets',
     'student_plans',
     'session_students',
+    'device_assignments',
     'lesson_sessions',
     'class_enrollments',
     'class_teachers',
     'classes',
-    'device_assignments',
     'students',
   ];
   const client = await admin.connect();

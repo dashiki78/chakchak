@@ -372,6 +372,9 @@ export function SessionPlanPage() {
               수업 종료
             </button>
           )}
+          <Link className="btn" to={`/teacher/sessions/${sessionId}/live`}>
+            강사 라이브
+          </Link>
           <Link className="btn" to="/teacher/sessions">
             수업 목록
           </Link>

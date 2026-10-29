@@ -16,6 +16,7 @@ import {
 } from '@chakchak/ink';
 import { api, ApiError, NetworkError } from '../api/client';
 import type { SaveState } from '../components/SaveStatus';
+import { realtime } from '../realtime/client';
 import { clearOutbox, loadOutbox, saveOutbox } from './outbox';
 
 const FLUSH_MS = 250;
@@ -23,11 +24,41 @@ const MAX_OPS_PER_FLUSH = 100;
 
 type UndoEntry = { kind: 'add'; strokeId: string } | { kind: 'erase'; strokeIds: string[] };
 
+/** 실시간 연결이 있으면 WS로, 아니면(또는 연결 오류면) 같은 계약의 HTTP로 보낸다 (06 §2). */
+async function sendOps(
+  documentId: string,
+  layerId: string,
+  clientId: string,
+  operations: InkOperation[],
+): Promise<InkOperationsAck> {
+  if (realtime.connected) {
+    const r = await realtime.request({
+      type: 'ink.operations',
+      documentId,
+      layerId,
+      clientId,
+      operations,
+    });
+    if (r.type === 'ink.ack') return r;
+    if (r.type === 'error' && r.code !== 'INTERNAL')
+      throw new ApiError(400, r.code, r.message, '', r.retryable);
+    // 연결 문제는 HTTP로 재시도
+  }
+  return api<InkOperationsAck>('POST', `/ink/${documentId}/operations`, {
+    layerId,
+    clientId,
+    operations,
+  });
+}
+
 export interface InkDocumentHandle {
   loading: boolean;
   error: string | null;
   snapshot: InkSnapshotResponse | null;
+  /** 내 레이어의 획 (layerId가 null이면 모든 레이어) */
   strokes: Stroke[];
+  /** 다른 레이어의 획 (교사 첨삭 등). 지우개 대상이 아니다 */
+  otherStrokes: Stroke[];
   saveState: SaveState;
   /** 아웃박스 + 전송 중 op 수. 0이고 saveState가 SERVER_SAVED일 때만 서버와 일치한다. */
   pendingCount: number;
@@ -77,6 +108,12 @@ export function useInkDocument(
   const retryDelay = useRef(1000);
   const docRef = useRef<string | null>(null);
   const flushWaiters = useRef<((ok: boolean) => void)[]>([]);
+  const latestSeqRef = useRef(0);
+  const reloadRef = useRef<() => Promise<void>>(async () => undefined);
+  const setSeq = (n: number) => {
+    latestSeqRef.current = Math.max(latestSeqRef.current, n);
+    setLatestSeq(latestSeqRef.current);
+  };
 
   const bump = () => setVersion((v) => v + 1);
   const syncCounters = () => {
@@ -114,14 +151,10 @@ export function useInkDocument(
     setSaveState('SYNCING');
     syncCounters();
     try {
-      const ack = await api<InkOperationsAck>('POST', `/ink/${id}/operations`, {
-        layerId,
-        clientId: clientId.current,
-        operations: batch,
-      });
+      const ack = await sendOps(id, layerId, clientId.current, batch);
       inflight.current = null;
       retryDelay.current = 1000;
-      setLatestSeq(ack.serverSeq);
+      setSeq(ack.serverSeq);
       syncCounters();
       persist();
       if (outbox.current.length) return flush();
@@ -187,6 +220,7 @@ export function useInkDocument(
       }
       stateRef.current = st;
       setSnapshot(snap);
+      latestSeqRef.current = snap.latestSeq;
       setLatestSeq(snap.latestSeq);
       bump();
       syncCounters();
@@ -215,11 +249,39 @@ export function useInkDocument(
     stateRef.current = createInkState();
     setSnapshot(null);
     setSaveState('SERVER_SAVED');
+    latestSeqRef.current = 0;
     setLatestSeq(0);
     syncCounters();
     bump();
     void reload();
   }, [reload, documentId]);
+  useEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
+
+  // 실시간: 다른 기기·레이어의 op를 받아 적용한다. seq 틈이 있으면 snapshot을 다시 읽는다 (SYNC-03).
+  useEffect(() => {
+    if (!documentId) return;
+    return realtime.subscribe(`ink:${documentId}`, (e) => {
+      if (e.type !== 'ink.operations' || e.clientId === clientId.current) return;
+      let gap = false;
+      for (const op of e.operations) {
+        if (op.serverSeq <= latestSeqRef.current) continue;
+        if (op.serverSeq !== latestSeqRef.current + 1) {
+          gap = true;
+          break;
+        }
+        applyOperation(stateRef.current, op);
+        latestSeqRef.current = op.serverSeq;
+      }
+      if (gap) {
+        void reloadRef.current();
+        return;
+      }
+      setLatestSeq(latestSeqRef.current);
+      bump();
+    });
+  }, [documentId]);
 
   const enqueue = useCallback(
     (ops: InkOperation[]) => {
@@ -331,13 +393,21 @@ export function useInkDocument(
     [],
   );
 
-  const strokes = useMemo(() => visibleStrokes(stateRef.current), [version]);
+  const strokes = useMemo(
+    () => (layerId ? visibleStrokes(stateRef.current, layerId) : visibleStrokes(stateRef.current)),
+    [version, layerId],
+  );
+  const otherStrokes = useMemo(
+    () => (layerId ? visibleStrokes(stateRef.current).filter((st) => st.layerId !== layerId) : []),
+    [version, layerId],
+  );
 
   return {
     loading,
     error,
     snapshot,
     strokes,
+    otherStrokes,
     saveState,
     pendingCount,
     latestSeq,

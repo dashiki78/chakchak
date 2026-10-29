@@ -1069,3 +1069,83 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- M4-1: 강사 라이브 ---- */
+.live-grid {
+  display: grid;
+  grid-template-columns: 1fr 260px;
+  gap: 16px;
+  align-items: start;
+}
+.live-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 14px;
+}
+.live-card {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.live-card.selected {
+  border-color: var(--teal);
+}
+.live-card .name {
+  cursor: pointer;
+  font-size: 16px;
+}
+.live-status strong {
+  color: var(--teal-dark);
+}
+.live-thumb {
+  cursor: pointer;
+}
+.live-ink {
+  position: relative;
+}
+.live-ink .ink-scroll {
+  border-radius: 8px;
+}
+.live-strokes {
+  display: block;
+  margin-top: 4px;
+}
+.live-empty {
+  height: 120px;
+  display: grid;
+  place-items: center;
+  background: #f7f9fa;
+  border-radius: 8px;
+}
+.live-actions {
+  gap: 6px;
+}
+.live-focus {
+  margin-bottom: 14px;
+}
+.live-queue {
+  position: sticky;
+  top: 16px;
+}
+.queue-group h3 {
+  font-size: 14px;
+  margin: 12px 0 4px;
+}
+.queue-group ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+.queue-group li {
+  font-size: 14px;
+  padding: 2px 0;
+}
+@media (max-width: 1100px) {
+  .live-grid {
+    grid-template-columns: 1fr;
+  }
+  .live-queue {
+    position: static;
+  }
+}

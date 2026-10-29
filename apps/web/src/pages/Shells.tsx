@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { NavLink, Navigate, Outlet } from 'react-router';
 import { useAuth, type Principal } from '../auth/AuthProvider';
+import { realtime, useRealtimeChannel, useRealtimeState } from '../realtime/client';
 
-const DEVICE_POLL_MS = 4000;
+const DEVICE_POLL_MS = 15_000; // 실시간 알림이 주, 폴링은 보조
 
 function Gate({
   allow,
@@ -64,18 +65,39 @@ export function MemberShell() {
  */
 export function StudentShell() {
   const { principal, refresh, logout } = useAuth();
+  const rtState = useRealtimeState();
+  const deviceId = principal && principal.kind !== 'MEMBER' ? principal.deviceId : null;
   useEffect(() => {
+    if (deviceId) realtime.connect();
     const t = window.setInterval(() => {
       void refresh().catch(() => undefined);
     }, DEVICE_POLL_MS);
     return () => window.clearInterval(t);
-  }, [refresh]);
+  }, [refresh, deviceId]);
+  // 강사가 인/아웃하면 서버가 이 기기의 연결을 끊고 알린다 → 다시 붙으면서 principal을 새로 읽는다
+  useRealtimeChannel(
+    deviceId ? `device:${deviceId}` : null,
+    () => void refresh().catch(() => undefined),
+  );
+  useEffect(() => {
+    if (rtState === 'OPEN') void refresh().catch(() => undefined);
+  }, [rtState, refresh]);
+  const rtBadge = (
+    <span
+      className={`badge ${rtState === 'OPEN' ? 'ok' : 'warn'}`}
+      data-rt={rtState}
+      title="실시간 연결 상태"
+    >
+      {rtState === 'OPEN' ? '연결됨' : rtState === 'CONNECTING' ? '연결 중…' : '연결 끊김'}
+    </span>
+  );
   return (
     <Gate allow={(p) => p.kind === 'STUDENT' || p.kind === 'DEVICE'}>
       {principal?.kind === 'DEVICE' ? (
         <div className="student-shell waiting">
           <div className="topbar">
             <span className="muted small">{principal.deviceName}</span>
+            {rtBadge}
           </div>
           <section className="panel waiting-panel">
             <div className="brand" style={{ justifyContent: 'center' }}>
@@ -100,8 +122,11 @@ export function StudentShell() {
         <div className="student-shell">
           <div className="topbar">
             <strong>{principal?.kind === 'STUDENT' ? principal.displayName : ''}</strong>
-            <span className="muted small">
-              {principal?.kind === 'STUDENT' ? principal.deviceName : ''}
+            <span className="row">
+              <span className="muted small">
+                {principal?.kind === 'STUDENT' ? principal.deviceName : ''}
+              </span>
+              {rtBadge}
             </span>
           </div>
           <Outlet />

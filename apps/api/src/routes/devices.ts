@@ -42,6 +42,7 @@ export async function loadDevices(
   client: PoolClient,
   academyId: string,
   id?: string,
+  isConnected: (deviceId: string) => boolean = () => false,
 ): Promise<DeviceDto[]> {
   const r = await client.query<DeviceRow>(
     `SELECT d.id, d.name, d.login_id, d.status, d.last_seen_at,
@@ -85,7 +86,9 @@ export async function loadDevices(
       loginId: d.login_id,
       status: d.status,
       lastSeenAt: d.last_seen_at?.toISOString() ?? null,
-      online: !!d.last_seen_at && Date.now() - d.last_seen_at.getTime() < ONLINE_WINDOW_MS,
+      online:
+        isConnected(d.id) ||
+        (!!d.last_seen_at && Date.now() - d.last_seen_at.getTime() < ONLINE_WINDOW_MS),
       assignment,
     });
   }
@@ -128,7 +131,9 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/v1/devices', async (req) => {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
     return withTenantTx(app.pool, tenantOf(p), async (c) => ({
-      devices: await loadDevices(c, p.academyId),
+      devices: await loadDevices(c, p.academyId, undefined, (d) =>
+        app.realtime.isDeviceConnected(d),
+      ),
     }));
   });
 
@@ -258,6 +263,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(req.params);
     const body = AssignDeviceRequest.parse(req.body);
     const key = idempotencyKeyOf(req);
+    const affected: { deviceId: string; studentId: string; sessionId: string | null }[] = [];
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scope(p), key, 'device.assign', { id, ...body }, async () => {
         const device = await lockDevice(c, id);
@@ -313,9 +319,24 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
             payload: { deviceId: id, deviceName: device.name },
           });
         }
+        affected.push({ deviceId: id, studentId: body.studentId, sessionId });
+        for (const r of released)
+          affected.push({
+            deviceId: r.device_id,
+            studentId: r.student_id,
+            sessionId: r.session_id,
+          });
         return { status: 200, body: (await loadDevices(c, p.academyId, id))[0]! };
       }),
     );
+    for (const a of affected) {
+      app.realtime.dropDevice(a.deviceId);
+      app.realtime.notifyActivity({
+        sessionId: a.sessionId,
+        studentId: a.studentId,
+        reason: 'assignment',
+      });
+    }
     return reply.status(result.status).send(result.body);
   });
 
@@ -324,6 +345,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
     const { id } = idParam.parse(req.params);
     const key = idempotencyKeyOf(req);
+    const affected: { deviceId: string; studentId: string; sessionId: string | null }[] = [];
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scope(p), key, 'device.release', { id }, async () => {
         const device = await lockDevice(c, id);
@@ -350,9 +372,23 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
             });
           }
         }
+        for (const r of released)
+          affected.push({
+            deviceId: r.device_id,
+            studentId: r.student_id,
+            sessionId: r.session_id,
+          });
         return { status: 200, body: (await loadDevices(c, p.academyId, id))[0]! };
       }),
     );
+    for (const a of affected) {
+      app.realtime.dropDevice(a.deviceId);
+      app.realtime.notifyActivity({
+        sessionId: a.sessionId,
+        studentId: a.studentId,
+        reason: 'assignment',
+      });
+    }
     return reply.status(result.status).send(result.body);
   });
 }

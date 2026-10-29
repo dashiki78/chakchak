@@ -264,6 +264,9 @@ export function SessionsPage() {
                     <td>
                       <Link className="btn" to={`/teacher/sessions/${s.id}`}>
                         계획 열기
+                      </Link>{' '}
+                      <Link className="btn" to={`/teacher/sessions/${s.id}/live`}>
+                        라이브
                       </Link>
                     </td>
                   </tr>

@@ -48,4 +48,9 @@ export class Client {
   hasCookie(name: string): boolean {
     return this.cookies.has(name);
   }
+
+  /** WebSocket 등 inject 밖에서 같은 세션으로 접속할 때 */
+  cookieHeader(): string {
+    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+  }
 }

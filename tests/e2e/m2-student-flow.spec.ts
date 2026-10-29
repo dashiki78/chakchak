@@ -1,9 +1,16 @@
-import { expect, test, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+  type WebSocketRoute,
+} from '@playwright/test';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { assignBlockVersion } from '../../apps/api/src/db/assign.js';
+import { API, H, loginTeacherApi } from './helpers.js';
 
 /**
  * M2 종단 흐름 (07 §1 4·8단계의 학생 부분, ADR-006 기기 모델):
@@ -20,7 +27,7 @@ const DEVICE_LOGIN = {
 const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.env');
 if (existsSync(envPath)) process.loadEnvFile(envPath);
 
-async function prepareStudent() {
+async function prepareStudent(request: APIRequestContext) {
   const admin = new pg.Pool({ connectionString: process.env.DATABASE_URL_MIGRATOR, max: 1 });
   const name = `E2E학생${Date.now() % 100000}`;
   const student = await admin.query<{ id: string }>(
@@ -28,10 +35,6 @@ async function prepareStudent() {
     [ACADEMY_A, name],
   );
   const studentId = student.rows[0]!.id;
-  const teacher = await admin.query<{ id: string }>(
-    `SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.academy_id = $1 AND u.email = 'teacher-a@chakchak.local'`,
-    [ACADEMY_A],
-  );
   const session = await admin.query<{ id: string }>(
     `SELECT id FROM lesson_sessions WHERE academy_id = $1 AND status <> 'ENDED' ORDER BY local_date DESC LIMIT 1`,
     [ACADEMY_A],
@@ -59,22 +62,17 @@ async function prepareStudent() {
     blockVersionId: bv.rows[0].id,
   });
   const assignIn = async () => {
-    await admin.query(
-      `UPDATE device_assignments SET released_at = now(), release_reason = 'REASSIGNED', released_by_membership_id = $2
-        WHERE released_at IS NULL AND device_id = $1`,
-      [deviceId, teacher.rows[0]!.id],
-    );
-    await admin.query(
-      `INSERT INTO device_assignments (academy_id, device_id, student_id, session_id, assigned_by_membership_id) VALUES ($1, $2, $3, $4, $5)`,
-      [ACADEMY_A, deviceId, studentId, session.rows[0]!.id, teacher.rows[0]!.id],
-    );
+    const r = await request.post(`${API}/devices/${deviceId}/assign`, {
+      headers: { ...H, 'Idempotency-Key': crypto.randomUUID() },
+      data: { studentId, sessionId: session.rows[0]!.id },
+    });
+    if (!r.ok()) throw new Error(`assign failed: ${await r.text()}`);
   };
   const assignOut = async () => {
-    await admin.query(
-      `UPDATE device_assignments SET released_at = now(), release_reason = 'LESSON_END', released_by_membership_id = $2
-        WHERE released_at IS NULL AND device_id = $1`,
-      [deviceId, teacher.rows[0]!.id],
-    );
+    const r = await request.post(`${API}/devices/${deviceId}/release`, {
+      headers: { ...H, 'Idempotency-Key': crypto.randomUUID() },
+    });
+    if (!r.ok()) throw new Error(`release failed: ${await r.text()}`);
   };
   const cleanup = async () => {
     const c = await admin.connect();
@@ -147,8 +145,32 @@ async function drawStroke(page: Page, from: [number, number], to: [number, numbe
 test('태블릿: 기기 로그인(대기) → 학생 인 → 필기·불통 복구 → 다 풀었어요 → 자가채점 → 재풀이 → 완료 → 아웃', async ({
   page,
   context,
+  request,
 }) => {
-  const fx = await prepareStudent();
+  await loginTeacherApi(request);
+  const fx = await prepareStudent(request);
+  // 실시간(WS) 경로를 테스트에서 끊을 수 있게 프록시한다. blocked면 연결을 바로 닫아 HTTP 경로만 남긴다.
+  const liveSockets = new Set<WebSocketRoute>();
+  let wsBlocked = false;
+  await context.routeWebSocket('**/api/v1/realtime', (ws) => {
+    if (wsBlocked) {
+      ws.close({ code: 4000, reason: 'test-offline' });
+      return;
+    }
+    liveSockets.add(ws);
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => ws.send(m));
+    ws.onClose(() => {
+      liveSockets.delete(ws);
+      server.close();
+    });
+    server.onClose(() => ws.close());
+  });
+  const cutRealtime = () => {
+    wsBlocked = true;
+    for (const ws of liveSockets) ws.close({ code: 4000, reason: 'test-offline' });
+  };
   try {
     // 0. 기기 로그인 → 대기 화면
     await page.goto('/login');
@@ -173,8 +195,10 @@ test('태블릿: 기기 로그인(대기) → 학생 인 → 필기·불통 복�
     await page.locator('.learn-bar button[title="새로고침"]').click();
     await expect(page.locator('.learn-bar')).toContainText('풀이 중');
 
-    // 2. INK-05: 서버가 op를 받지 못하는 동안 필기 → 새로고침 → 아웃박스에서 복원·재전송
+    // 2. INK-05: 서버가 op를 받지 못하는 동안(HTTP 차단 + 실시간 끊김) 필기 → 새로고침 → 아웃박스에서 복원·재전송
     await context.route('**/api/v1/ink/**/operations', (r) => r.abort('connectionfailed'));
+    cutRealtime();
+    await expect(page.locator('[data-rt="OPEN"]')).toHaveCount(0);
     await drawStroke(page, [0.3, 0.3], [0.4, 0.8]);
     await expect(page.locator('.save-status')).toHaveAttribute(
       'data-state',
@@ -185,6 +209,7 @@ test('태블릿: 기기 로그인(대기) → 학생 인 → 필기·불통 복�
     await expect(page.locator('.ink-live')).toBeVisible();
     await expect(page.locator('.learn-bar')).toContainText('다시 보내는 중');
     await context.unroute('**/api/v1/ink/**/operations');
+    wsBlocked = false;
     await expect(page.locator('.save-status')).toHaveAttribute('data-state', 'SERVER_SAVED', {
       timeout: 20_000,
     });
