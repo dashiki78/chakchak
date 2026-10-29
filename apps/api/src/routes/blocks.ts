@@ -68,6 +68,12 @@ interface UnitRow {
   ink_document_id: string | null;
   layer_id: string | null;
   answer_version: string | number | null;
+  problems: {
+    problemSourceId: string;
+    stableProblemId: string;
+    textbookTitle: string | null;
+    pageIndex: number | null;
+  }[];
 }
 
 interface SourceRow {
@@ -87,7 +93,14 @@ export async function loadUnits(client: PoolClient, versionId: string): Promise<
   const r = await client.query<UnitRow>(
     `SELECT u.id, u.ordinal, u.label, u.unit_kind, u.background_asset_id, u.logical_width, u.logical_height, u.answer_mode,
             ak.status AS ak_status, ak.ink_document_id, ak.answer_version,
-            (SELECT l.id FROM ink_layers l WHERE l.document_id = ak.ink_document_id AND l.layer_kind = 'ANSWER' LIMIT 1) AS layer_id
+            (SELECT l.id FROM ink_layers l WHERE l.document_id = ak.ink_document_id AND l.layer_kind = 'ANSWER' LIMIT 1) AS layer_id,
+            COALESCE((SELECT json_agg(json_build_object(
+                        'problemSourceId', ps.id, 'stableProblemId', ps.stable_problem_id,
+                        'textbookTitle', tb.title, 'pageIndex', ps.page_index) ORDER BY up.ordinal)
+                        FROM unit_problems up JOIN problem_sources ps ON ps.id = up.problem_source_id
+                        LEFT JOIN textbook_versions tv ON tv.id = ps.textbook_version_id
+                        LEFT JOIN textbooks tb ON tb.id = tv.textbook_id
+                       WHERE up.unit_id = u.id), '[]'::json) AS problems
        FROM block_units u LEFT JOIN answer_keys ak ON ak.unit_id = u.id
       WHERE u.block_version_id = $1 ORDER BY u.ordinal`,
     [versionId],
@@ -113,6 +126,7 @@ export async function loadUnits(client: PoolClient, versionId: string): Promise<
         answerVersion: u.answer_version === null ? null : Number(u.answer_version),
         hasStrokes,
       },
+      problems: u.problems,
     });
   }
   return units;
@@ -202,7 +216,7 @@ export async function createAnswerDocument(
   return { documentId: d.rows[0]!.id, layerId: l.rows[0]!.id };
 }
 
-async function lockDraft(client: PoolClient, versionId: string) {
+export async function lockDraft(client: PoolClient, versionId: string) {
   const r = await client.query<{
     status: BlockVersionStatus;
     revision: string;
@@ -218,7 +232,7 @@ async function lockDraft(client: PoolClient, versionId: string) {
   return { ...row, revision: Number(row.revision) };
 }
 
-function assertRevision(current: number, expected: number) {
+export function assertRevision(current: number, expected: number) {
   if (current !== expected) {
     throw new AppError(
       'REVISION_CONFLICT',
@@ -292,7 +306,7 @@ async function assertPublishable(
 // ---------------------------------------------------------------------------
 
 export async function blockRoutes(app: FastifyInstance): Promise<void> {
-  /** 개념 설명·동영상 블록 초안 (M3-2). 단위 없이 config만 가진다. */
+  /** 개념 설명·동영상·독립 세트 블록 초안 (M3-2·3). 단위는 독립 세트만 /units로 추가한다. */
   app.post('/api/v1/blocks', async (req, reply) => {
     const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
     const body = CreateBlockRequest.parse(req.body);
@@ -307,7 +321,13 @@ export async function blockRoutes(app: FastifyInstance): Promise<void> {
         const bv = await c.query<{ id: string }>(
           `INSERT INTO block_versions (academy_id, template_id, version, title_snapshot, config, created_by_membership_id)
            VALUES ($1, $2, 1, $3, $4, $5) RETURNING id`,
-          [p.academyId, bt.rows[0]!.id, body.title, JSON.stringify(body.config), p.membershipId],
+          [
+            p.academyId,
+            bt.rows[0]!.id,
+            body.title,
+            JSON.stringify(body.kind === 'INDEPENDENT_SET' ? {} : body.config),
+            p.membershipId,
+          ],
         );
         await audit(c, {
           academyId: p.academyId,

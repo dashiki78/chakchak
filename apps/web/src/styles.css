@@ -956,3 +956,116 @@ textarea {
   padding: 4px 10px;
   font-size: 13px;
 }
+
+/* ---- M3-3: 독립 세트 편집 ---- */
+.set-grid {
+  display: grid;
+  grid-template-columns: 320px 1fr 300px;
+  gap: 16px;
+  align-items: start;
+}
+.unit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.unit-row {
+  display: grid;
+  grid-template-columns: 36px 56px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  cursor: pointer;
+  background: #fff;
+}
+.unit-row.selected {
+  border-color: var(--teal);
+  background: var(--pale);
+}
+.unit-row .order {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.unit-row .order .num {
+  font-weight: 700;
+  color: var(--teal-dark);
+}
+.unit-row .order button {
+  padding: 0 6px;
+  font-size: 12px;
+}
+.unit-row .thumb {
+  height: 56px;
+  background: #f7f9fa;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.unit-row .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.unit-row .body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.unit-label {
+  padding: 4px 8px;
+  font-weight: 600;
+}
+.set-add .row button.active {
+  background: var(--pale);
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.source-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.source-item {
+  display: grid;
+  grid-template-columns: auto 56px 1fr;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+  cursor: pointer;
+}
+.source-item input {
+  width: auto;
+}
+.source-item .thumb {
+  height: 40px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #f7f9fa;
+}
+.source-item .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+@media (max-width: 1200px) {
+  .set-grid {
+    grid-template-columns: 1fr;
+  }
+}

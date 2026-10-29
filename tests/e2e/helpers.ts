@@ -45,12 +45,13 @@ export async function uploadViaApi(
 export async function publishedProblemBlocks(
   req: APIRequestContext,
   titles: string[],
-): Promise<string[]> {
+): Promise<{ ids: string[]; textbookTitle: string }> {
   const pdf = buildSamplePdf([{ heading: 'E2E plan', problems: ['1 + 1', '2 + 2'] }]);
   const pdfAssetId = await uploadViaApi(req, 'TEXTBOOK_PDF', 'application/pdf', pdf, 'plan.pdf');
+  const textbookTitle = `E2E 계획 교재 ${Date.now()}`;
   const tb = await req.post(`${API}/textbooks`, {
     headers: { ...H, 'Idempotency-Key': crypto.randomUUID() },
-    data: { title: `E2E 계획 교재 ${Date.now()}`, pdfAssetId, pageCount: 1 },
+    data: { title: textbookTitle, pdfAssetId, pageCount: 1 },
   });
   expect(tb.ok(), await tb.text()).toBeTruthy();
   const versionId = (await tb.json()).versions[0].id as string;
@@ -112,7 +113,7 @@ export async function publishedProblemBlocks(
     expect(pub.ok(), await pub.text()).toBeTruthy();
     ids.push(dto.id);
   }
-  return ids;
+  return { ids, textbookTitle };
 }
 
 export interface FixtureStudent {

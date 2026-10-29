@@ -180,7 +180,8 @@ export async function loadCurrentActivity(
     status: b.status,
   }));
   const session = { id: sess.session_id, localDate: sess.local_date, status: sess.status };
-  const idx = blocks.rows.findIndex((b) => b.status !== 'COMPLETED');
+  // 완료·이월된 블록은 건너뛴다 (02 §5 '강사의 명시적 이월')
+  const idx = blocks.rows.findIndex((b) => b.status !== 'COMPLETED' && b.status !== 'DEFERRED');
   if (idx < 0) return { session, activity: null, outline };
   const cur = blocks.rows[idx]!;
   const base: BlockActivityDto = {
@@ -191,6 +192,7 @@ export async function loadCurrentActivity(
     revision: Number(cur.revision),
     position: { index: idx, total: blocks.rows.length },
     unit: null,
+    unitPosition: null,
     concept: null,
     video: null,
   };
@@ -226,15 +228,23 @@ export async function loadCurrentActivity(
       },
     };
   }
-  const u = await c.query<{ id: string }>(
-    `SELECT ue.id FROM unit_executions ue JOIN block_units bu ON bu.id = ue.block_unit_id
-      WHERE ue.block_execution_id = $1 AND ue.status <> 'COMPLETED' ORDER BY bu.ordinal LIMIT 1`,
+  const us = await c.query<{ id: string; status: string }>(
+    `SELECT ue.id, ue.status FROM unit_executions ue JOIN block_units bu ON bu.id = ue.block_unit_id
+      WHERE ue.block_execution_id = $1 ORDER BY bu.ordinal`,
     [cur.id],
   );
-  const unitId = u.rows[0]?.id;
-  if (!unitId) return { session, outline, activity: base };
-  const row = (await loadUnit(c, unitId))!;
-  return { session, outline, activity: { ...base, unit: await unitDto(c, academyId, row) } };
+  const uidx = us.rows.findIndex((x) => x.status !== 'COMPLETED');
+  if (uidx < 0) return { session, outline, activity: base };
+  const row = (await loadUnit(c, us.rows[uidx]!.id))!;
+  return {
+    session,
+    outline,
+    activity: {
+      ...base,
+      unit: await unitDto(c, academyId, row),
+      unitPosition: { index: uidx, total: us.rows.length },
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -778,6 +788,57 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
             actorId: p.studentId,
             type: 'video.completed',
             payload: { blockExecutionId: id, positionSec: body.positionSec },
+          });
+        }
+        return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
+  });
+
+  /**
+   * 강사: 블록 이월 (02 §5 '강사의 명시적 이월', §1 DEFERRED). 어떤 종류든 아직 끝나지 않은 블록을 다음 시간으로 넘긴다.
+   * 미완료 단위를 완료로 바꾸지 않으며, 학생의 현재 활동은 다음 블록으로 넘어간다.
+   */
+  app.post('/api/v1/block-executions/:id/defer', async (req, reply) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const { id } = blockParam.parse(req.params);
+    const body = BlockTeacherCommandRequest.parse(req.body);
+    const key = idempotencyKeyOf(req);
+    const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
+      runIdempotent(c, scopeOf(p), key, 'block.defer', { id, ...body }, async () => {
+        const row = await loadBlockExec(c, id, true);
+        if (!row) throw errors.notFound('수행을 찾을 수 없습니다.');
+        assertBlockRevision(row, body.expectedRevision);
+        if (row.status === 'COMPLETED')
+          throw new AppError('INVALID_TRANSITION', '이미 끝난 블록은 이월할 수 없습니다.');
+        if (row.status !== 'DEFERRED') {
+          await c.query(
+            `UPDATE block_executions SET status = 'DEFERRED', revision = revision + 1 WHERE id = $1`,
+            [id],
+          );
+          await c.query(
+            `UPDATE unit_executions SET teacher_result = 'DEFERRED', revision = revision + 1
+              WHERE block_execution_id = $1 AND status <> 'COMPLETED'`,
+            [id],
+          );
+          await audit(c, {
+            academyId: p.academyId,
+            actorKind: 'MEMBER',
+            actorId: p.membershipId,
+            action: 'block.defer',
+            targetType: 'block_execution',
+            targetId: id,
+            payload: { kind: row.kind, from: row.status },
+          });
+          await learningEvent(c, {
+            academyId: p.academyId,
+            sessionId: row.session_id,
+            studentId: row.student_id,
+            actorKind: 'MEMBER',
+            actorId: p.membershipId,
+            type: 'block.deferred',
+            payload: { blockExecutionId: id },
           });
         }
         return { status: 200, body: blockResponse((await loadBlockExec(c, id))!) };

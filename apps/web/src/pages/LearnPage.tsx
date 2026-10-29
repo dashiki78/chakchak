@@ -130,10 +130,12 @@ export function LearnPage() {
         throw new Error(
           '필기를 아직 서버에 저장하지 못했습니다. 연결을 확인한 뒤 다시 눌러 주세요.',
         );
+      // 첫 획에서 서버가 READY→SOLVING으로 바꾸며 revision을 올리므로 최신 revision을 먼저 읽는다
+      const fresh = await api<{ unit: UnitExecutionDto }>('GET', `/units/${unit.executionId}`);
       const r = await api<UnitCommandResponse>(
         'POST',
         `/units/${unit.executionId}/complete`,
-        { expectedRevision: unit.revision, inkLatestSeq: ink.latestSeq },
+        { expectedRevision: fresh.unit.revision, inkLatestSeq: ink.latestSeq },
         { idempotencyKey: crypto.randomUUID() },
       );
       setData((d) => (d?.activity ? { ...d, activity: { ...d.activity, unit: r.unit } } : d));
@@ -243,8 +245,11 @@ export function LearnPage() {
           <strong>{a.blockTitle}</strong>
           <span className="muted small">
             {' '}
-            · {unit.label} · {a.position.index + 1}/{a.position.total} ·{' '}
-            {STATUS_LABEL[unit.status] ?? unit.status}
+            · {unit.label}
+            {a.unitPosition &&
+              a.unitPosition.total > 1 &&
+              ` (${a.unitPosition.index + 1}/${a.unitPosition.total})`}{' '}
+            · {a.position.index + 1}/{a.position.total} · {STATUS_LABEL[unit.status] ?? unit.status}
             {unit.attempt.attemptNo > 1 && ` · ${unit.attempt.attemptNo}번째 시도`}
           </span>
         </div>

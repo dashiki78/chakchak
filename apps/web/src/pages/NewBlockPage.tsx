@@ -10,7 +10,7 @@ export function NewBlockPage() {
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const valid = kind === 'CONCEPT' || kind === 'VIDEO';
+  const valid = kind === 'CONCEPT' || kind === 'VIDEO' || kind === 'INDEPENDENT_SET';
 
   const create = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -41,7 +41,13 @@ export function NewBlockPage() {
   return (
     <>
       <div className="topbar">
-        <h1>{kind === 'CONCEPT' ? '개념 설명 블록 만들기' : '동영상 블록 만들기'}</h1>
+        <h1>
+          {kind === 'CONCEPT'
+            ? '개념 설명 블록 만들기'
+            : kind === 'VIDEO'
+              ? '동영상 블록 만들기'
+              : '독립 문제 세트 만들기'}
+        </h1>
         <Link className="btn" to="/teacher/blocks">
           보관함
         </Link>
@@ -53,7 +59,13 @@ export function NewBlockPage() {
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={kind === 'CONCEPT' ? '예: 일차방정식의 뜻' : '예: 이항 설명 영상 (3분)'}
+              placeholder={
+                kind === 'CONCEPT'
+                  ? '예: 일차방정식의 뜻'
+                  : kind === 'VIDEO'
+                    ? '예: 이항 설명 영상 (3분)'
+                    : '예: 일차방정식 프린트 1'
+              }
               autoFocus
               required
             />
@@ -66,7 +78,9 @@ export function NewBlockPage() {
         <p className="muted small">
           {kind === 'CONCEPT'
             ? '개념 설명은 강사가 직접 설명하는 시간입니다. 수업 중 계획 화면에서 설명 시작·끝을 기록합니다.'
-            : '영상 파일(MP4)을 올리거나 YouTube 주소를 넣고, 보여 줄 구간을 정합니다.'}
+            : kind === 'VIDEO'
+              ? '영상 파일(MP4)을 올리거나 YouTube 주소를 넣고, 보여 줄 구간을 정합니다.'
+              : '교재 페이지나 크롭 문항을 순서대로 단위로 묶고, 단위마다 정답을 씁니다. 학생은 단위별로 풀고 채점합니다.'}
         </p>
       </section>
     </>

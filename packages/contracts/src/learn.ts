@@ -53,6 +53,8 @@ export interface BlockActivityDto {
   revision: number;
   position: { index: number; total: number };
   unit: UnitExecutionDto | null;
+  /** 독립 세트처럼 단위가 여러 개인 블록에서 현재 단위의 위치 */
+  unitPosition: { index: number; total: number } | null;
   /** 개념 설명: 강사가 지도 시작·종료를 기록한다. 학생 클릭으로 완료되지 않는다 (02 §3) */
   concept: { studentNotes: string | null; startedAt: string | null } | null;
   /** 동영상: 마지막 재생 지점을 서버가 보관해 새로고침 시 복원한다 */

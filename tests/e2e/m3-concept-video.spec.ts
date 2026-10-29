@@ -28,7 +28,7 @@ test('개념 설명·동영상 블록 제작 → 세 종류 계획 → 강사 �
   await loginTeacherApi(request);
   const fx = await createFixtureStudent(request, DEVICE, '개념학생');
   const stamp = Date.now() % 100000;
-  const [problemTitle] = await publishedProblemBlocks(request, [`개념문제${stamp}`]);
+  await publishedProblemBlocks(request, [`개념문제${stamp}`]);
   const conceptTitle = `개념설명${stamp}`;
   const videoTitle = `영상블록${stamp}`;
   try {
@@ -114,7 +114,32 @@ test('개념 설명·동영상 블록 제작 → 세 종류 계획 → 강사 �
     await expect(tablet.locator('[data-progress-state="SAVED"]')).toBeVisible();
     await tablet.reload();
     await expect(tablet.locator('.video-panel')).toBeVisible();
-    await expect(tablet.locator('.video-panel .learn-bar')).toContainText('부터 이어 보기');
+    // 서버에 저장된 위치에서 이어 본다. 끝 지점(2초)에 닿은 채 저장됐으면 시작 지점으로 돌아간다 (ADR-008)
+    const saved = await tablet.evaluate(async () => {
+      const a = await fetch('/api/v1/me/current-activity', { credentials: 'include' }).then((r) =>
+        r.json(),
+      );
+      return a.activity.video as {
+        positionSec: number;
+        positionSavedAt: string | null;
+        startSec: number;
+        endSec: number | null;
+      };
+    });
+    expect(saved.positionSavedAt).toBeTruthy();
+    expect(saved.positionSec).toBeGreaterThanOrEqual(1);
+    const expectedStart =
+      saved.endSec !== null && saved.positionSec >= saved.endSec
+        ? saved.startSec
+        : Math.max(saved.startSec, saved.positionSec);
+    await expect
+      .poll(() =>
+        tablet.evaluate(
+          () => (document.querySelector('video') as HTMLVideoElement | null)?.currentTime ?? -1,
+        ),
+      )
+      .toBeGreaterThanOrEqual(expectedStart - 0.1);
+    await expect(tablet.locator('.video-panel .learn-bar')).toContainText(/이어 보기|저장됨/);
     await tablet.screenshot({ path: 'tests/e2e/.results/m3-video-student.png', fullPage: true });
 
     // 7. 다 봤어요 → 문제 블록 3/3
@@ -131,7 +156,6 @@ test('개념 설명·동영상 블록 제작 → 세 종류 계획 → 강사 �
     await releaseDevice(request, fx.deviceId);
     await expect(tablet.locator('.waiting-panel')).toBeVisible({ timeout: 15_000 });
     await tabletCtx.close();
-    void problemTitle;
   } finally {
     await fx.cleanup();
   }

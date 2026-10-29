@@ -263,9 +263,16 @@ export function SessionPlanPage() {
     });
 
   /** 개념 설명 시작/끝, 동영상 강사 완료 (02 §3). 수행 revision으로 경쟁 변경을 막는다. */
-  const blockCommand = (b: DraftBlock, cmd: 'start' | 'complete') =>
+  const blockCommand = (b: DraftBlock, cmd: 'start' | 'complete' | 'defer') =>
     run(`${cmd}:${b.key}`, async () => {
       if (!b.execution || !plan) return;
+      if (
+        cmd === 'defer' &&
+        !window.confirm(
+          `‘${b.title}’을(를) 다음 시간으로 이월할까요? 남은 단위는 완료로 바뀌지 않습니다.`,
+        )
+      )
+        return;
       const cur = await api<StudentPlanDto>('GET', `/plans/${plan.id}`);
       const fresh = cur.blocks.find((x) => x.id === b.id)?.execution;
       if (!fresh) throw new Error('수행 정보를 찾을 수 없습니다. 화면을 다시 불러오세요.');
@@ -561,6 +568,20 @@ export function SessionPlanPage() {
                       {editable &&
                         b.execution &&
                         b.execution.status !== 'COMPLETED' &&
+                        b.execution.status !== 'DEFERRED' && (
+                          <button
+                            className="small-cmd"
+                            disabled={busy !== null}
+                            title="다음 시간으로 이월"
+                            onClick={() => void blockCommand(b, 'defer')}
+                          >
+                            이월
+                          </button>
+                        )}
+                      {editable &&
+                        b.execution &&
+                        b.execution.status !== 'COMPLETED' &&
+                        b.execution.status !== 'DEFERRED' &&
                         (b.kind === 'CONCEPT' || b.kind === 'VIDEO') && (
                           <span className="row block-cmds">
                             {b.kind === 'CONCEPT' && b.execution.status === 'NOT_STARTED' && (

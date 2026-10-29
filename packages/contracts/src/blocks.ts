@@ -94,7 +94,73 @@ export const CreateBlockRequest = z.discriminatedUnion('kind', [
     title: z.string().trim().min(1).max(120),
     config: VideoConfig.default({ source: null, startSec: 0, endSec: null, studentNotes: '' }),
   }),
+  z.object({
+    kind: z.literal('INDEPENDENT_SET'),
+    title: z.string().trim().min(1).max(120),
+  }),
 ]);
+
+// ---------------------------------------------------------------------------
+// 독립 문제 세트의 단위 (02 §5: 페이지 / 한 문제 / 강사 지정 묶음). 정답은 단위마다 따로.
+// ---------------------------------------------------------------------------
+
+export const AddSetUnitRequest = z.discriminatedUnion('unitKind', [
+  /** 교재 페이지 전체를 한 단위로. 클라이언트가 페이지를 렌더해 올린 이미지를 배경으로 쓴다 */
+  z.object({
+    unitKind: z.literal('PAGE'),
+    textbookVersionId: z.uuid(),
+    pageIndex: z.number().int().nonnegative(),
+    rotation: Rotation,
+    imageAssetId: z.uuid(),
+    imageWidth: z.number().int().positive().max(8000),
+    imageHeight: z.number().int().positive().max(8000),
+    label: z.string().trim().min(1).max(60).optional(),
+    printedPageLabel: z.string().trim().max(20).optional(),
+  }),
+  /** 기존 크롭 문항 여러 개를 한 필기 공간에 묶는다. 하나면 PROBLEM 단위 */
+  z.object({
+    unitKind: z.literal('GROUP'),
+    label: z.string().trim().min(1).max(60),
+    problemSourceIds: z.array(z.uuid()).min(1).max(12),
+    imageAssetId: z.uuid(),
+    imageWidth: z.number().int().positive().max(8000),
+    imageHeight: z.number().int().positive().max(12000),
+  }),
+]);
+export type AddSetUnitRequest = z.infer<typeof AddSetUnitRequest>;
+
+export const UpdateSetUnitRequest = z.object({
+  label: z.string().trim().min(1).max(60),
+});
+export type UpdateSetUnitRequest = z.infer<typeof UpdateSetUnitRequest>;
+
+export const ReorderSetUnitsRequest = z.object({
+  unitIds: z.array(z.uuid()).min(1).max(100),
+  expectedRevision: z.number().int().nonnegative(),
+});
+export type ReorderSetUnitsRequest = z.infer<typeof ReorderSetUnitsRequest>;
+
+export const ProblemSourceListQuery = z.object({
+  textbookId: z.uuid().optional(),
+  q: z.string().trim().max(100).optional(),
+});
+export type ProblemSourceListQuery = z.infer<typeof ProblemSourceListQuery>;
+
+/** 묶음 단위를 만들 때 고르는 크롭 문항 */
+export interface ProblemSourceListItemDto {
+  id: string;
+  stableProblemId: string;
+  textbookId: string;
+  textbookTitle: string;
+  pageIndex: number;
+  rotation: Rotation;
+  cropAssetId: string | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  /** 이 문항을 쓰는 블록 제목 (첫 번째) */
+  blockTitle: string | null;
+  createdAt: string;
+}
 export type CreateBlockRequest = z.infer<typeof CreateBlockRequest>;
 
 export const UpdateDraftRequest = z.object({
@@ -132,6 +198,13 @@ export interface UnitAnswerDto {
   hasStrokes: boolean;
 }
 
+export interface UnitProblemRefDto {
+  problemSourceId: string;
+  stableProblemId: string;
+  textbookTitle: string | null;
+  pageIndex: number | null;
+}
+
 export interface UnitDto {
   id: string;
   ordinal: number;
@@ -142,6 +215,8 @@ export interface UnitDto {
   logicalHeight: number;
   answerMode: AnswerMode;
   answer: UnitAnswerDto;
+  /** 단위가 포함한 원본 문항 (페이지 단위는 페이지 전체를 가리키는 원본 하나) */
+  problems: UnitProblemRefDto[];
 }
 
 export interface BlockSourceDto {

@@ -61,6 +61,9 @@ export function BlocksPage() {
           <Link className="btn" to="/teacher/blocks/new/VIDEO">
             동영상 블록
           </Link>
+          <Link className="btn" to="/teacher/blocks/new/INDEPENDENT_SET">
+            독립 문제 세트
+          </Link>
         </div>
       </div>
       <section className="panel">
@@ -92,7 +95,7 @@ export function BlocksPage() {
         {blocks && blocks.length === 0 && (
           <p className="muted">
             블록이 없습니다. 교재함에서 PDF를 크롭하면 한 문제 블록 초안이 만들어지고, 위 버튼으로
-            개념 설명·동영상 블록을 만들 수 있습니다. 독립 문제 세트는 M3-3에서 추가됩니다.
+            개념 설명·동영상·독립 문제 세트 블록을 만들 수 있습니다.
           </p>
         )}
         <div className="block-grid">
