@@ -15,12 +15,17 @@ export async function purgeAcademies(admin: pg.Pool, academyIds: string[]): Prom
   const tables = [
     'learning_events',
     'audit_events',
+    'problem_exposures',
+    'problem_reservations',
     'teaching_interventions',
     'help_requests',
     'command_receipts',
     'attempts',
     'unit_executions',
     'block_executions',
+    'fallback_assignments',
+    'fallback_candidates',
+    'fallback_policies',
     'plan_blocks',
     'answer_keys',
     'ink_operations',
@@ -48,6 +53,12 @@ export async function purgeAcademies(admin: pg.Pool, academyIds: string[]): Prom
     await client.query('BEGIN');
     await client.query(
       'UPDATE unit_executions SET current_attempt_id = NULL WHERE academy_id = ANY($1)',
+      [academyIds],
+    );
+    // 대체 배정 ↔ 수행은 서로 참조한다(원래 위치·대체 수행). 원래 위치 참조를 먼저 비운다
+    await client.query(
+      `UPDATE fallback_assignments SET origin_block_execution_id = NULL, origin_unit_execution_id = NULL, origin_help_request_id = NULL
+        WHERE academy_id = ANY($1)`,
       [academyIds],
     );
     for (const t of tables)

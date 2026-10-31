@@ -1255,3 +1255,92 @@ textarea {
 .annotate-main {
   padding: 12px;
 }
+
+/* M5: 대체학습 */
+.fallback-panel {
+  grid-column: 1;
+}
+.fallback-auto {
+  gap: 8px;
+  align-items: flex-start;
+  margin: 6px 0 10px;
+}
+.fallback-cands {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fallback-cand {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--line, #d7dee2);
+  border-radius: 10px;
+}
+.fallback-cand[data-verified='false'] {
+  border-style: dashed;
+}
+.fallback-cand .num {
+  font-weight: 700;
+  min-width: 18px;
+}
+.fallback-cand .verify {
+  gap: 6px;
+  margin-top: 4px;
+}
+.fallback-cand .range-tag {
+  margin-top: 6px;
+  width: 100%;
+  max-width: 360px;
+}
+.fallback-cand .order {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fallback-search {
+  position: relative;
+}
+.fallback-search input {
+  width: 100%;
+}
+.fallback-results {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 6px;
+  border: 1px solid var(--line, #d7dee2);
+  border-radius: 10px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fallback-results li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+}
+.fallback-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--teal);
+  background: var(--pale);
+}
+.fallback-bar .help-bar.origin {
+  margin: 0;
+}
+.outline li.fallback {
+  font-style: italic;
+}

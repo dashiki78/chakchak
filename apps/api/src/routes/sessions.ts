@@ -19,6 +19,7 @@ import { requireMember } from '../auth/plugin.js';
 import { tenantOf, type MemberPrincipal } from '../auth/principal.js';
 import { withTenantTx } from '../db/tenant.js';
 import { AppError, errors } from '../errors.js';
+import { liveFallback } from '../fallback/service.js';
 import { audit } from '../lib/audit.js';
 import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
@@ -319,6 +320,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           intervention: mine.find((i) => i.endedAt === null) ?? null,
           interventionSeconds: mine.reduce((sum, i) => sum + i.durationSeconds, 0),
           interventionCount: mine.length,
+          fallback: await liveFallback(c, x.session_student_id, x.student_id),
         });
       }
       return {

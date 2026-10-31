@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { BlockKind, BlockVersionStatus } from './blocks.js';
 import type { BlockActivityDto, UnitPolicyDto } from './learn.js';
+import type { FallbackPolicyDto, LiveFallbackDto } from './fallback.js';
 import type { LiveDeviceDto } from './realtime.js';
 import type { HelpRequestDto, InterventionDto } from './help.js';
 
@@ -191,6 +192,8 @@ export interface StudentPlanDto {
   totalEstimatedMinutes: number;
   /** 수업 길이 (남는 시간 표시용) */
   sessionDurationMinutes: number;
+  /** 대체학습 규칙·후보 (02 §7). 없으면 id null·후보 빈 목록 */
+  fallback: FallbackPolicyDto;
 }
 
 /** 복사 후보: 같은 학생의 지난 계획 */
@@ -224,6 +227,8 @@ export interface LiveStudentDto {
   interventionSeconds: number;
   /** 오늘 지도 구간 수 */
   interventionCount: number;
+  /** 대체학습 상태 (M5) */
+  fallback: LiveFallbackDto;
 }
 
 export interface LiveSessionResponse {

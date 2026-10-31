@@ -72,6 +72,25 @@ export class RealtimeRegistry {
     this.publish(`student:${e.studentId}`, event);
   }
 
+  /** 복귀 명령 (02 §7). 학생 채널로 보내고 수업 채널에도 활동 변경으로 알린다. */
+  notifyReturn(e: {
+    sessionId: string;
+    studentId: string;
+    assignmentId: string;
+    commandId: string;
+  }): void {
+    const event: RealtimeServerEvent = {
+      type: 'activity.return_requested',
+      sessionId: e.sessionId,
+      studentId: e.studentId,
+      assignmentId: e.assignmentId,
+      commandId: e.commandId,
+      at: new Date().toISOString(),
+    };
+    this.publish(`student:${e.studentId}`, event);
+    this.notifyActivity({ sessionId: e.sessionId, studentId: e.studentId, reason: 'return' });
+  }
+
   /** 도움 요청·지도 구간이 바뀌었음을 알린다 (DB 커밋 뒤). */
   notifyHelp(e: {
     sessionId: string;

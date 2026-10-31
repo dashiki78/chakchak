@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { BlockKind, UnitKind, VideoSource } from './blocks.js';
+import type { StudentFallbackDto } from './fallback.js';
 import type { ServerInkOperation } from './ink.js';
 import type { BlockExecutionStatus } from './sessions.js';
 
@@ -66,6 +67,8 @@ export interface BlockActivityDto {
     positionSec: number;
     positionSavedAt: string | null;
   } | null;
+  /** 이 활동이 대체학습 배정이면 그 정보. 계획 항목이면 null (02 §7, 03 §7) */
+  fallback: StudentFallbackDto | null;
 }
 
 /** 학생 DTO. 정답 ID·원본 PDF URL을 포함하지 않는다 (06 §2). */
@@ -73,7 +76,14 @@ export interface CurrentActivityResponse {
   session: { id: string; localDate: string; status: 'SCHEDULED' | 'LIVE' | 'ENDED' } | null;
   activity: BlockActivityDto | null;
   /** 오늘 배정 전체 (현재 위치 표시용). 학생이 다른 단위를 임의로 열 수 없으므로 식별자만 준다. */
-  outline: { blockExecutionId: string; blockKind: BlockKind; blockTitle: string; status: string }[];
+  outline: {
+    blockExecutionId: string;
+    blockKind: BlockKind;
+    blockTitle: string;
+    status: string;
+    /** 대체학습 수행이면 true (계획 순서 밖) */
+    fallback?: boolean;
+  }[];
 }
 
 export interface UnitAnswerResponse {

@@ -11,6 +11,7 @@ import type {
   UnitPolicyDto,
 } from '@chakchak/contracts';
 import { api, ApiError } from '../api/client';
+import { FallbackPanel } from './FallbackPanel';
 import { AssetImage } from '../components/AssetImage';
 
 const KIND_LABEL: Record<string, string> = {
@@ -750,6 +751,12 @@ export function SessionPlanPage() {
             disabled={!editable}
             planPublished={plan.status === 'PUBLISHED'}
             onAdd={add}
+          />
+          <FallbackPanel
+            planId={plan.id}
+            policy={plan.fallback}
+            editable={editable}
+            onSaved={(fb) => setPlan((cur) => (cur ? { ...cur, fallback: fb } : cur))}
           />
         </div>
       )}

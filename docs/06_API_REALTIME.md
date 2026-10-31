@@ -40,8 +40,12 @@
 | POST /help-requests/:id/acknowledge | 담당 교사 | 읽음·재방문 약속, 대기 종료 아님 |
 | POST /interventions/start, /:id/end | 담당 교사 | 실제 지도 구간 기록 |
 | POST /help-requests/:id/resolve | 담당 교사 | 해결 기록, 복귀만으로 자동 해결하지 않음 |
-| POST /fallback-assignments | 서버 규칙/교사 | 후보·기학습·미노출·경합 검증 후 예약 |
-| POST /fallback-assignments/:id/return | 교사 | 현재 필기 안전 저장 후 원래 활동 복귀 명령 |
+| PUT /plans/:id/fallback | 담당 교사 | 대체학습 자동 배정 on/off, 순서 있는 후보(게시된 문제 블록, 기학습 확인 플래그) |
+| POST /fallback-assignments | 서버 규칙/교사 | `{mode:'NEW'}` 후보·기학습·미노출·경합 검증 후 예약, `{mode:'RESUME', assignmentId}` 중단한 대체 단위 이어 풀기 |
+| POST /fallback-assignments/:id/return | 교사 | 복귀 명령(commandId). 재전송 시 같은 ID. 미표시 예약은 즉시 취소 |
+| POST /fallback-assignments/:id/cancel | 교사 | 진행 중 배정 취소 (예약 해제, 노출 이력은 유지) |
+| POST /units/:executionId/rendered | 학생 | 표시 수신 확인 → 노출 기록, 대체 배정 RESERVED→ACTIVE |
+| POST /me/fallback/:id/return-applied | 학생 | 필기 전송 뒤 복귀 적용 확인 → PAUSED/RETURNED |
 | GET /ink/:id/snapshot?afterSeq=N | 권한자 | snapshot과 이후 operation catch-up |
 | POST /ink/:id/operations | 작성권한자 | WS 실패 시 동일 계약의 HTTP 재전송 |
 | POST /ink/:id/layers | 교사 | 학생 풀이 문서에 교사 첨삭 레이어(교사 1명당 하나) 만들기, 있으면 그대로 |

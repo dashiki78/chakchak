@@ -62,6 +62,54 @@ export async function createBlockExecution(
   return { blockExecutionId, unitExecutionIds };
 }
 
+/**
+ * 대체학습 수행 (M5): 배정 하나에 블록 수행 하나(plan_block 없음, fallback_assignment_id) + 단위 수행 하나 + 시도 1.
+ * 계획 수행과 같은 구조라 필기·채점·도움 요청 흐름을 그대로 쓴다.
+ */
+export async function createFallbackExecution(
+  db: Queryable,
+  input: {
+    academyId: string;
+    sessionStudentId: string;
+    studentId: string;
+    assignmentId: string;
+    blockVersionId: string;
+    unitId: string;
+  },
+): Promise<{ blockExecutionId: string; unitExecutionId: string }> {
+  const be = await db.query<{ id: string }>(
+    `INSERT INTO block_executions (academy_id, session_student_id, fallback_assignment_id, block_version_id)
+     VALUES ($1, $2, $3, $4) RETURNING id`,
+    [input.academyId, input.sessionStudentId, input.assignmentId, input.blockVersionId],
+  );
+  const blockExecutionId = be.rows[0]!.id;
+  const u = await db.query<{
+    id: string;
+    logical_width: number;
+    logical_height: number;
+    background_asset_id: string | null;
+  }>(
+    `SELECT id, logical_width, logical_height, background_asset_id FROM block_units WHERE id = $1 AND block_version_id = $2`,
+    [input.unitId, input.blockVersionId],
+  );
+  const unit = u.rows[0];
+  if (!unit) throw new Error('단위가 블록 버전과 맞지 않습니다.');
+  const ue = await db.query<{ id: string }>(
+    `INSERT INTO unit_executions (academy_id, block_execution_id, block_unit_id) VALUES ($1, $2, $3) RETURNING id`,
+    [input.academyId, blockExecutionId, unit.id],
+  );
+  await createAttempt(db, {
+    academyId: input.academyId,
+    unitExecutionId: ue.rows[0]!.id,
+    studentId: input.studentId,
+    attemptNo: 1,
+    logicalWidth: unit.logical_width,
+    logicalHeight: unit.logical_height,
+    backgroundAssetId: unit.background_asset_id,
+  });
+  return { blockExecutionId, unitExecutionId: ue.rows[0]!.id };
+}
+
 export class ExecutionNotRemovable extends Error {
   constructor(message: string) {
     super(message);

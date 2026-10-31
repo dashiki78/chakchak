@@ -16,9 +16,15 @@ function fmt(sec: number): string {
 export function HelpButton({
   studentId,
   compact,
+  unitExecutionId,
+  requestId,
 }: {
   studentId: string | null;
   compact?: boolean;
+  /** 지금 보고 있는 단위. 주면 그 단위의 요청만 바로 보여 주고, 없으면 새로 요청할 수 있다 (대체학습 중 새 질문, FALL-03) */
+  unitExecutionId?: string | null;
+  /** 특정 요청(원래 질문)을 읽기 전용 바로만 보여 준다 */
+  requestId?: string | null;
 }) {
   const [state, setState] = useState<StudentHelpStateResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,8 +51,12 @@ export function HelpButton({
     return () => window.clearInterval(t);
   }, []);
 
-  const active: HelpRequestDto | undefined = state?.active[0];
-  const intervention = state?.intervention ?? null;
+  const active: HelpRequestDto | undefined = requestId
+    ? state?.active.find((r) => r.id === requestId)
+    : unitExecutionId
+      ? state?.active.find((r) => r.unitExecutionId === unitExecutionId)
+      : state?.active[0];
+  const intervention = requestId ? null : (state?.intervention ?? null);
 
   const request = async () => {
     setBusy(true);
@@ -93,13 +103,19 @@ export function HelpButton({
       </div>
     );
   }
+  if (requestId && !active) return null;
   if (active) {
     const waited = Math.max(0, (now - new Date(active.requestedAt).getTime()) / 1000);
     const promised = active.promisedAt ? new Date(active.promisedAt) : null;
     return (
-      <div className="help-bar" data-help={active.status}>
+      <div className={`help-bar ${requestId ? 'origin' : ''}`} data-help={active.status}>
         <strong>
-          {active.kind === 'REVIEW' ? '확인 요청 보냄' : '선생님께 요청했어요'}
+          {requestId && '원래 문제 · '}
+          {active.status === 'IN_SERVICE'
+            ? '선생님이 함께 보는 중'
+            : active.kind === 'REVIEW'
+              ? '확인 요청 보냄'
+              : '선생님께 요청했어요'}
           {active.status === 'ACKNOWLEDGED' && ' · 선생님이 확인했어요'}
         </strong>
         <span className="muted small">
@@ -108,7 +124,7 @@ export function HelpButton({
           {promised &&
             ` · ${promised.getTime() > now ? `${promised.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}쯤 오실 거예요` : '곧 오실 거예요'}`}
         </span>
-        {active.status !== 'IN_SERVICE' && (
+        {active.status !== 'IN_SERVICE' && !requestId && (
           <button className="small-link" disabled={busy} onClick={() => void cancel()}>
             취소
           </button>

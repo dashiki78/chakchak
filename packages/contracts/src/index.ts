@@ -8,3 +8,4 @@ export * from './devices.js';
 export * from './sessions.js';
 export * from './realtime.js';
 export * from './help.js';
+export * from './fallback.js';

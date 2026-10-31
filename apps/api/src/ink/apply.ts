@@ -11,6 +11,7 @@ import type { MemberPrincipal, StudentPrincipal } from '../auth/principal.js';
 import { AppError, errors } from '../errors.js';
 import { hasVisibleStrokes, loadOps } from './ops.js';
 import { acquireLease, type LeaseRow } from './lease.js';
+import { markExposure } from '../fallback/service.js';
 
 export type ActorPrincipal = MemberPrincipal | StudentPrincipal;
 
@@ -340,6 +341,7 @@ export async function applyInkOperations(
       [ctx.block_execution_id],
     );
     startedUnit = true;
+    await markExposure(client, ctx.student_id, ctx.unit_execution_id, 'started');
   }
   return {
     ack: {

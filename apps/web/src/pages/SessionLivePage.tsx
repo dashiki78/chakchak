@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type {
   BlockCommandResponse,
+  FallbackAssignmentDto,
   HelpRequestDto,
   InterventionDto,
   LiveSessionResponse,
@@ -160,6 +161,32 @@ export function SessionLivePage() {
         { idempotencyKey: crypto.randomUUID() },
       );
     });
+  const fallbackCmd = (
+    s: LiveStudentDto,
+    cmd:
+      | { mode: 'NEW' }
+      | { mode: 'RESUME'; assignmentId: string }
+      | { mode: 'RETURN' | 'CANCEL'; assignmentId: string },
+  ) =>
+    run(`fallback:${s.studentId}`, async () => {
+      if (cmd.mode === 'NEW' || cmd.mode === 'RESUME') {
+        await api<FallbackAssignmentDto>(
+          'POST',
+          '/fallback-assignments',
+          cmd.mode === 'NEW'
+            ? { mode: 'NEW', studentId: s.studentId }
+            : { mode: 'RESUME', studentId: s.studentId, assignmentId: cmd.assignmentId },
+          { idempotencyKey: crypto.randomUUID() },
+        );
+      } else {
+        await api(
+          'POST',
+          `/fallback-assignments/${cmd.assignmentId}/${cmd.mode === 'RETURN' ? 'return' : 'cancel'}`,
+          {},
+          { idempotencyKey: crypto.randomUUID() },
+        );
+      }
+    });
   const blockCmd = (s: LiveStudentDto, cmd: 'start' | 'complete' | 'defer') =>
     run(`${cmd}:${s.studentId}`, async () => {
       const a = s.activity;
@@ -209,6 +236,13 @@ export function SessionLivePage() {
     noPlan: data.students.filter((s) => s.planStatus !== 'PUBLISHED'),
     offline: data.students.filter((s) => s.device && !s.device.online),
     unassigned: data.students.filter((s) => !s.device),
+    fallbackExhausted: data.students.filter(
+      (s) => s.fallback.exhaustedAt && !s.fallback.active && s.fallback.eligibleUnits === 0,
+    ),
+    returnPending: data.students.filter((s) => s.fallback.active?.returnPending),
+    fallbackLong: data.students.filter(
+      (s) => s.fallback.active && s.fallback.active.elapsedSeconds >= 15 * 60,
+    ),
   };
   const sel = data.students.find((s) => s.studentId === selected) ?? null;
 
@@ -297,6 +331,7 @@ export function SessionLivePage() {
                 blockCmd={blockCmd}
                 serve={(x) => void startIntervention(x)}
                 endServe={(i, r) => void endIntervention(i, r)}
+                fallbackCmd={fallbackCmd}
               />
             </section>
           )}
@@ -312,6 +347,7 @@ export function SessionLivePage() {
                 blockCmd={blockCmd}
                 serve={(x) => void startIntervention(x)}
                 endServe={(i, r) => void endIntervention(i, r)}
+                fallbackCmd={fallbackCmd}
               />
             ))}
             {data.students.length === 0 && (
@@ -405,6 +441,26 @@ export function SessionLivePage() {
               </ul>
             </div>
           )}
+          <QueueGroup
+            title="복귀 전달 대기"
+            items={queue.returnPending}
+            onPick={pick}
+            badge="warn"
+            note="복귀 명령을 보냈지만 학생 기기가 아직 적용하지 않았습니다 (연결 확인)"
+          />
+          <QueueGroup
+            title="대체 자료 소진"
+            items={queue.fallbackExhausted}
+            onPick={pick}
+            badge="warn"
+            note="배정할 새 문제가 없습니다. 계획 화면에서 후보를 추가하거나 직접 지도하세요"
+          />
+          <QueueGroup
+            title="대체학습 15분 이상"
+            items={queue.fallbackLong}
+            onPick={pick}
+            badge="warn"
+          />
           <QueueGroup title="확인 요청" items={queue.review} onPick={pick} badge="warn" />
           <QueueGroup title="수행 과제 없음" items={queue.idle} onPick={pick} badge="warn" />
           <QueueGroup title="연결 끊김" items={queue.offline} onPick={pick} badge="" />
@@ -425,18 +481,21 @@ function QueueGroup({
   items,
   onPick,
   badge,
+  note,
 }: {
   title: string;
   items: LiveStudentDto[];
   onPick: (id: string) => void;
   badge: string;
+  note?: string;
 }) {
   if (items.length === 0) return null;
   return (
-    <div className="queue-group">
+    <div className="queue-group" data-queue={title}>
       <h3>
         {title} <span className={`badge ${badge}`}>{items.length}</span>
       </h3>
+      {note && <p className="muted small">{note}</p>}
       <ul>
         {items.map((s) => (
           <li key={s.studentId}>
@@ -457,6 +516,14 @@ function QueueGroup({
   );
 }
 
+type FallbackCmd = (
+  s: LiveStudentDto,
+  cmd:
+    | { mode: 'NEW' }
+    | { mode: 'RESUME'; assignmentId: string }
+    | { mode: 'RETURN' | 'CANCEL'; assignmentId: string },
+) => void;
+
 function StudentCard({
   s,
   selected,
@@ -466,6 +533,7 @@ function StudentCard({
   blockCmd,
   serve,
   endServe,
+  fallbackCmd,
 }: {
   s: LiveStudentDto;
   selected: boolean;
@@ -475,6 +543,7 @@ function StudentCard({
   blockCmd: (s: LiveStudentDto, c: 'start' | 'complete' | 'defer') => void;
   serve: (s: LiveStudentDto) => void;
   endServe: (i: InterventionDto, r: 'RESOLVED' | 'CONTINUE' | 'DEFERRED') => void;
+  fallbackCmd: FallbackCmd;
 }) {
   const a = s.activity;
   const u = a?.unit ?? null;
@@ -499,6 +568,19 @@ function StudentCard({
             <span className="badge warn">✋ 질문</span>
           )}
           {s.intervention && <span className="badge draft">지도 중</span>}
+          {s.fallback.active && (
+            <span
+              className={`badge ${s.fallback.active.returnPending ? 'warn' : 'draft'}`}
+              data-fallback={s.fallback.active.status}
+            >
+              {s.fallback.active.returnPending
+                ? '복귀 전달 대기'
+                : s.fallback.active.kind === 'RESUME'
+                  ? '대체 이어 풀기'
+                  : '대체학습'}{' '}
+              {fmtSec(s.fallback.active.elapsedSeconds)}
+            </span>
+          )}
         </span>
       </div>
       <div className="muted small live-status">
@@ -550,14 +632,88 @@ function StudentCard({
         blockCmd={blockCmd}
         serve={serve}
         endServe={endServe}
+        fallbackCmd={fallbackCmd}
         compact
       />
-      {s.interventionCount > 0 && (
+      {(s.interventionCount > 0 || s.fallback.completedCount > 0) && (
         <span className="muted small">
-          오늘 지도 {s.interventionCount}회 · {fmtSec(s.interventionSeconds)}
+          {s.interventionCount > 0 &&
+            `오늘 지도 ${s.interventionCount}회 · ${fmtSec(s.interventionSeconds)}`}
+          {s.interventionCount > 0 && s.fallback.completedCount > 0 && ' · '}
+          {s.fallback.completedCount > 0 &&
+            `대체 ${s.fallback.completedCount}문제 · ${fmtSec(s.fallback.totalSeconds)}`}
         </span>
       )}
     </section>
+  );
+}
+
+function FallbackActions({
+  s,
+  busy,
+  cls,
+  fallbackCmd,
+}: {
+  s: LiveStudentDto;
+  busy: string | null;
+  cls: string;
+  fallbackCmd: FallbackCmd;
+}) {
+  const fb = s.fallback;
+  const waiting = s.helpRequests.length > 0 || s.awaitingReview;
+  if (fb.active) {
+    return (
+      <>
+        {!fb.active.returnPending && (
+          <button
+            className={`${cls} primary`}
+            disabled={busy !== null}
+            title="원래 문제로 돌아가게 합니다. 학생 기기가 필기를 저장한 뒤 적용합니다"
+            onClick={() => fallbackCmd(s, { mode: 'RETURN', assignmentId: fb.active!.id })}
+          >
+            복귀 요청
+          </button>
+        )}
+        {fb.active.status === 'RESERVED' && (
+          <button
+            className={cls}
+            disabled={busy !== null}
+            onClick={() => fallbackCmd(s, { mode: 'CANCEL', assignmentId: fb.active!.id })}
+          >
+            대체 취소
+          </button>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      {waiting && fb.eligibleUnits > 0 && (
+        <button
+          className={cls}
+          disabled={busy !== null}
+          title={`배정 가능한 새 문제 ${fb.eligibleUnits}개`}
+          onClick={() => fallbackCmd(s, { mode: 'NEW' })}
+        >
+          새 문제 배정
+        </button>
+      )}
+      {fb.paused.length > 0 && (
+        <button
+          className={cls}
+          disabled={busy !== null}
+          title={`중단한 대체 문제: ${fb.paused[0]!.blockTitle} · ${fb.paused[0]!.unitLabel}`}
+          onClick={() => fallbackCmd(s, { mode: 'RESUME', assignmentId: fb.paused[0]!.id })}
+        >
+          대체 이어 풀기
+        </button>
+      )}
+      {waiting && fb.eligibleUnits === 0 && fb.exhaustedAt && (
+        <span className="badge warn" data-fallback="EXHAUSTED">
+          대체 자료 소진
+        </span>
+      )}
+    </>
   );
 }
 
@@ -568,6 +724,7 @@ function StudentActions({
   blockCmd,
   serve,
   endServe,
+  fallbackCmd,
   compact,
 }: {
   s: LiveStudentDto;
@@ -576,6 +733,7 @@ function StudentActions({
   blockCmd: (s: LiveStudentDto, c: 'start' | 'complete' | 'defer') => void;
   serve: (s: LiveStudentDto) => void;
   endServe: (i: InterventionDto, r: 'RESOLVED' | 'CONTINUE' | 'DEFERRED') => void;
+  fallbackCmd: FallbackCmd;
   compact?: boolean;
 }) {
   const a = s.activity;
@@ -660,6 +818,7 @@ function StudentActions({
       >
         이월
       </button>
+      <FallbackActions s={s} busy={busy} cls={cls} fallbackCmd={fallbackCmd} />
     </div>
   );
 }

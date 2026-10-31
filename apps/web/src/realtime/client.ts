@@ -234,11 +234,19 @@ export const realtime = new RealtimeClient();
 
 /** activity.changed는 session 채널과 student 채널 양쪽으로 오므로 student 채널 핸들러에도 전달한다. */
 realtime.onAny((e) => {
-  if (e.type === 'activity.changed' || e.type === 'help.changed') realtimeDispatchStudent(e);
+  if (
+    e.type === 'activity.changed' ||
+    e.type === 'help.changed' ||
+    e.type === 'activity.return_requested'
+  )
+    realtimeDispatchStudent(e);
 });
 const studentHandlers = new Map<string, Set<Handler>>();
 function realtimeDispatchStudent(
-  e: Extract<RealtimeServerEvent, { type: 'activity.changed' | 'help.changed' }>,
+  e: Extract<
+    RealtimeServerEvent,
+    { type: 'activity.changed' | 'help.changed' | 'activity.return_requested' }
+  >,
 ) {
   for (const fn of studentHandlers.get(`student:${e.studentId}`) ?? []) fn(e);
 }

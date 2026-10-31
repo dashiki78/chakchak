@@ -65,11 +65,11 @@ PDF page_index는 저장 시 0-based로 통일하고 UI/API 표시는 명시한�
 | attempts | unit_execution_id, attempt_no, ink_document_id, self_result NULL/CORRECT/INCORRECT, teacher_result, completion_requested_at, answer_revealed_at |
 | help_requests | student_id, session_id, unit_execution_id, attempt_id, request_kind HELP/REVIEW, context_snapshot, status, requested_at, acknowledged_at, promised_at, service_started_at, resolved_at |
 | teaching_interventions | session_id, teacher_membership_id, student_id, help_request_id?, started_at, ended_at, result |
-| fallback_policies | plan_id 또는 plan_block_id, trigger, auto_enabled, candidate_order, exhausted_behavior |
-| fallback_candidates | policy_id, block_version_id, selected_unit_ids, priority, teacher_verified_prior_learning |
-| fallback_assignments | session_student_id, origin_help_request_id, origin_unit_execution_id, resume_pointer, chosen_block_version_id, status, reserved_at, started_at, returned_at |
-| problem_reservations | student_id, stable_problem_id, fallback_assignment_id, reserved_at, release_reason |
-| problem_exposures | student_id, stable_problem_id, first_rendered_at, first_started_at, first_completed_at |
+| fallback_policies | plan_id 또는 plan_block_id(정확히 하나), trigger ON_HELP_WAIT/MANUAL_ONLY, auto_enabled, exhausted_behavior, exhausted_at, revision |
+| fallback_candidates | policy_id, block_version_id, selected_unit_ids?, priority, teacher_verified_prior_learning, range_tag |
+| fallback_assignments | session_student_id, kind NEW/RESUME, resumes_assignment_id?, origin_help_request_id?, origin_block/unit_execution_id?, resume_pointer, chosen_block_version_id, chosen_unit_id, status RESERVED/ACTIVE/COMPLETED/PAUSED/RETURNED/CANCELED, reserved/rendered/started/completed/paused/returned/canceled_at, return_command_id, return_requested_at, return_applied_at. 학생당 RESERVED/ACTIVE 하나 |
+| problem_reservations | student_id, stable_problem_id, fallback_assignment_id, reserved_at, released_at, release_reason CANCELED/EXPOSED. 활성 예약은 (student, problem) 유일 |
+| problem_exposures | student_id, stable_problem_id, source PLAN/FALLBACK, unit_execution_id, first_rendered_at, first_started_at, first_completed_at. (student, problem) 유일 |
 | learning_events | session_id, student_id?, actor_id, type, payload_version, payload, occurred_at, received_at, idempotency_key |
 
 `fallback_policies`의 범위는 plan 전체 또는 plan_block 하나 중 하나만 허용한다. block_execution도 정상 계획 또는 대체 배정 중 정확히 하나에 연결한다.

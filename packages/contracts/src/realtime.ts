@@ -32,7 +32,17 @@ export const RealtimeClientMessage = z.discriminatedUnion('type', [
 export type RealtimeClientMessage = z.infer<typeof RealtimeClientMessage>;
 
 export type ActivityChangeReason =
-  'stroke' | 'unit' | 'block' | 'plan' | 'assignment' | 'video' | 'session';
+  | 'stroke'
+  | 'unit'
+  | 'block'
+  | 'plan'
+  | 'assignment'
+  | 'video'
+  | 'session'
+  /** 대체학습 배정·완료·취소·복귀 적용 */
+  | 'fallback'
+  /** 강사의 복귀 요청 (학생 기기는 현재 획을 마치고 return-applied를 보낸다) */
+  | 'return';
 
 export type RealtimeServerEvent =
   | { type: 'hello'; principalKind: 'MEMBER' | 'STUDENT' | 'DEVICE'; serverTime: string }
@@ -107,6 +117,15 @@ export type RealtimeServerEvent =
       sessionId: string;
       membershipId: string;
       studentId: string | null;
+      at: string;
+    }
+  | {
+      /** 원래 단위로 복귀 지시 (02 §7). 학생 기기는 미전송 획을 보낸 뒤 return-applied로 확인한다 */
+      type: 'activity.return_requested';
+      sessionId: string;
+      studentId: string;
+      assignmentId: string;
+      commandId: string;
       at: string;
     }
   | { type: 'device.assignment_changed'; deviceId: string; at: string }

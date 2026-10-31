@@ -27,6 +27,7 @@ import { audit } from '../lib/audit.js';
 import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
 import { assertSessionAccess } from './sessions.js';
+import { policyDto } from '../fallback/service.js';
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -81,7 +82,7 @@ interface PlanBlockRow {
   newer_published_version_id: string | null;
 }
 
-async function loadPlanRow(
+export async function loadPlanRow(
   c: PoolClient,
   p: MemberPrincipal,
   planId: string,
@@ -195,6 +196,7 @@ export async function loadPlan(
     blocks,
     totalEstimatedMinutes: blocks.reduce((s, b) => s + (b.estimatedMinutes ?? 0), 0),
     sessionDurationMinutes: row.duration_minutes,
+    fallback: await policyDto(c, planId, row.student_id, row.session_student_id),
   };
 }
 

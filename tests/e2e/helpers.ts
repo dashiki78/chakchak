@@ -160,6 +160,13 @@ export async function createFixtureStudent(
     try {
       await c.query('BEGIN');
       await c.query(`DELETE FROM device_assignments WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM problem_exposures WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM problem_reservations WHERE student_id = $1`, [studentId]);
+      await c.query(
+        `UPDATE fallback_assignments SET origin_block_execution_id = NULL, origin_unit_execution_id = NULL, origin_help_request_id = NULL
+          WHERE session_student_id IN (SELECT id FROM session_students WHERE student_id = $1)`,
+        [studentId],
+      );
       await c.query(`DELETE FROM teaching_interventions WHERE student_id = $1`, [studentId]);
       await c.query(`DELETE FROM help_requests WHERE student_id = $1`, [studentId]);
       await c.query(
@@ -187,6 +194,18 @@ export async function createFixtureStudent(
       );
       await c.query(
         `DELETE FROM block_executions WHERE session_student_id IN (SELECT id FROM session_students WHERE student_id = $1)`,
+        [studentId],
+      );
+      await c.query(
+        `DELETE FROM fallback_assignments WHERE session_student_id IN (SELECT id FROM session_students WHERE student_id = $1)`,
+        [studentId],
+      );
+      await c.query(
+        `DELETE FROM fallback_candidates WHERE policy_id IN (SELECT fp.id FROM fallback_policies fp JOIN student_plans sp ON sp.id = fp.plan_id JOIN session_students ss ON ss.id = sp.session_student_id WHERE ss.student_id = $1)`,
+        [studentId],
+      );
+      await c.query(
+        `DELETE FROM fallback_policies WHERE plan_id IN (SELECT sp.id FROM student_plans sp JOIN session_students ss ON ss.id = sp.session_student_id WHERE ss.student_id = $1)`,
         [studentId],
       );
       await c.query(

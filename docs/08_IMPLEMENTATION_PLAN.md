@@ -1,6 +1,6 @@
 # 08. 구현 순서와 작업 목록
 
-현재 상태: M0~M4 완료(M4-4 재연결·서버 재시작 검증까지, 2026-10-31). 다음은 M5 사전 대체학습. reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
+현재 상태: M0~M5 완료(M5 사전 대체학습·예약·복귀, 2026-10-31). 다음은 M6 원장 관제·종료 보고·현장 시범. reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
 
 ## M0. 저장소·실행 기반 — 완료 (2026-10-27)
 
@@ -128,17 +128,18 @@ M3 완료 조건: PLAN-01/02·GRADE-03 통과(위). 네 블록 혼합 수업 2�
 
 통과 조건: HELP-01/02, SYNC-01~04, INK-04/06, AUTH-03/04. 마우스만으로 펜 완료를 선언하지 않는다.
 
-## M5. 사전 대체학습·예약·복귀
+## M5. 사전 대체학습·예약·복귀 — 완료 (2026-10-31)
 
-- [ ] 기학습 범위 확인·미노출 problem source 기반 후보 관리.
-- [ ] 도움/확인 대기 트리거와 수동 배정.
-- [ ] 원자적 예약, 노출 이력, 중복 배정 차단.
-- [ ] 원래 질문 유지와 resumePointer 저장.
-- [ ] 미완료 대체 과제 이어하기와 새 문제 배정 구분.
-- [ ] 필기 중 재개입 시 안전한 복귀·수신 확인.
-- [ ] 후보 소진·재개입 지연·대체 장기화 표시.
+- [x] 기학습 범위 확인·미노출 problem source 기반 후보 관리. → 0006 마이그레이션(fallback_policies·fallback_candidates·fallback_assignments·problem_reservations·problem_exposures, block_executions는 계획 항목 또는 대체 배정 중 하나). `PUT /plans/:id/fallback`(자동 배정 on/off, 순서 있는 후보, 게시된 문제 블록만, ‘이미 학습한 범위 확인’ 플래그 — 미확인 후보는 저장만 되고 배정에 쓰지 않음). 계획 화면 ‘대체학습 후보’ 패널(검색·추가·확인·순서·범위 메모·배정 가능 단위 수). 배정 가능 = 단위의 모든 문항이 노출 이력·활성 예약·시작된 수행·오늘 계획 어디에도 없음
+- [x] 도움/확인 대기 트리거와 수동 배정. → 학생 ✋(HELP)·확인 대기 자동 REVIEW 생성 시 같은 트랜잭션에서 조건 검사(자동 켜짐, 진행 중 배정 없음, 활성 요청이 현재 계획 단위, 강사가 지도 중 아님) 후 배정. 후보가 없어도 질문은 생성된다(06 §5-1). 강사 수동 `POST /fallback-assignments {mode:NEW}`, 라이브 카드 ‘새 문제 배정’(기다리는 학생에게만)
+- [x] 원자적 예약, 노출 이력, 중복 배정 차단. → 학생 행 FOR UPDATE + problem_reservations (학생, 원본 문항) partial unique. 경합 시 SAVEPOINT 롤백 후 다음 단위. 표시 수신 확인 `POST /units/:id/rendered`에서 problem_exposures(PLAN/FALLBACK) 기록·예약은 EXPOSED로 전환, 첫 획·완료도 노출 행을 보강. 취소된 예약은 풀리고 노출로 남지 않는다
+- [x] 원래 질문 유지와 resumePointer 저장. → 배정 시 원래 블록·단위·시도·상태·ink seq를 resume_pointer에 저장. 원래 help_request는 손대지 않고(기존 단위 고정, HELP-02) 대체 문제의 ✋는 새 요청. `/me/current-activity`는 진행 중 배정이 있으면 대체 단위를 돌려주되 fallback 메타(원래 문제 제목·질문 ID·복귀 명령)를 붙이고 outline에 ‘대체’ 항목을 덧붙인다
+- [x] 미완료 대체 과제 이어하기와 새 문제 배정 구분. → RESUME 배정은 새 노출·예약 없이 같은 수행을 새 배정 행으로 옮긴다(kind RESUME, resumes_assignment_id). 학생 바 ‘중단했던 대체 문제를 이어서’, 카드 ‘대체 이어 풀기’. 재개된 중단 배정은 목록에서 빠진다
+- [x] 필기 중 재개입 시 안전한 복귀·수신 확인. → `POST /fallback-assignments/:id/return`(commandId 발급, 재전송 시 같은 ID; 미표시 예약은 바로 취소), `activity.return_requested` 푸시. 학생 기기는 미전송 획을 flush한 뒤 `POST /me/fallback/:id/return-applied {commandId}` → 미완료면 PAUSED·완료였으면 RETURNED. 적용 전까지 카드에 ‘복귀 전달 대기’. 강사 ‘지도 시작’도 자동으로 복귀 명령을 보낸다. 원래 단위의 시도·필기 문서·상태는 그대로(FALL-04)
+- [x] 후보 소진·재개입 지연·대체 장기화 표시. → 배정 실패 시 fallback_policies.exhausted_at + learning_events ‘fallback.exhausted’, 수동 배정 409 NO_ELIGIBLE_FALLBACK, 계획 패널 경고·카드 ‘대체 자료 소진’·대기열 그룹. 대기열 ‘복귀 전달 대기’, ‘대체학습 15분 이상’, 카드에 대체 경과·오늘 대체 n문제·누적 시간
+- 미검증: 두 교사가 서로 다른 PC에서 동시에 배정하는 경우는 통합 테스트(같은 세션 두 요청)로만, 실기기 복귀 지연(오프라인 태블릿에 명령 전달 대기)은 브라우저로만 확인
 
-통과: FALL-01~06, 동시 예약·중복 복귀 명령 통합 테스트. 이 단계가 끝나야 ‘대기 중 학습 이어가기’를 구현했다고 말할 수 있다.
+통과: FALL-01~06, 동시 예약 1건만 성공, 복귀 명령 재전송 동일 commandId·잘못된 명령 409·적용 멱등. 실행 명령: `pnpm -F @chakchak/api test:integration`(77개 중 fallback.test.ts 6개), `pnpm test:e2e`(11개 중 m5-fallback.spec.ts: 계획 화면 후보 설정 → ✋ 자동 배정 → 복귀 → 이어 풀기 → 다음 문제 → 지도 시작 시 자동 복귀). ADR-013
 
 ## M6. 원장 관제·종료 보고·현장 시범
 
@@ -172,3 +173,4 @@ M3 완료 조건: PLAN-01/02·GRADE-03 통과(위). 네 블록 혼합 수업 2�
 | 2026-10-29 | M4-2 | help_requests·teaching_interventions(0004), 학생 한 번 누르기·자동 맥락·중복 방지·취소, 강사 읽음·약속·지도 시작/종료·해결, 확인 대기 자동 REVIEW 요청·판정 시 해결, 대기/초과/지도 시간 계산, 라이브 대기열·지도 중 바·카드 배지, 태블릿 도움 바, help.changed 푸시 | 통합 66(신규 help 5), E2E 7(신규 m4-help), 단위 22, typecheck/lint | M4-3 교사 첨삭 레이어·writer lease, M4-4 재연결/재시작 검증 |
 | 2026-10-31 | M4-3 | 교사 첨삭 레이어(생성 API·권한·타 레이어 획 보호), document_write_leases(0005)·쓰기 시 lease 획득/갱신·409·명시적 인계·lease_changed 방송·기기 아웃 시 해제, snapshot writableLayerId/lease, 강사 PC 확대 화면 첨삭·태블릿 첨삭 화면·PC 선택 공유, 학생 화면 ‘선생님 첨삭’ 배지·lease 배너, 방송에 보낸 연결 포함(clientId로 구분) | 통합 71(신규 annotate-lease 5, restart·realtime 갱신), E2E 8(신규 m4-annotate: PC+학생 태블릿+교사 태블릿), 단위 22, typecheck/lint | M4-4 재연결·서버 재시작 검증(SYNC-02/04), M5 대체학습 |
 | 2026-10-31 | M4-4 | 재구독 cursor 기반 snapshot 따라잡기, 실시간 복귀 시 즉시 재전송, 프록시 5xx·비JSON 응답을 재시도 대상으로, 두 브라우저 E2E(31초 단절 → 복구 중복/유실 없음, 강사 단절 중 획 따라잡기, API 프로세스 재시작 → 재연결·저장·DB 기준 복원) | E2E 10(신규 m4-reconnect 2), 통합 71, 단위 22, typecheck/lint | M5 사전 대체학습·예약·복귀 |
+| 2026-10-31 | M5 | 대체학습 정책·후보(기학습 확인, 게시 블록만)·배정 가능 판정, 자동/수동 배정(원자적 예약·SAVEPOINT·소진 경보), 표시 확인 노출·첫 획/완료 보강, 현재 활동의 대체 단위·resume_pointer·outline, 완료 후 다음 단위 자동, 복귀 명령·학생 적용 확인·PAUSED/RETURNED, 이어 풀기(RESUME), 취소, 라이브 카드·대기열·계획 패널·학생 바 | 통합 77(신규 fallback 6), E2E 11(신규 m5-fallback), 단위 22, typecheck/lint | M6 원장 관제·종료 보고·현장 시범 |

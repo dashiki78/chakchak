@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CurrentActivityResponse,
   StrokeStyle,
@@ -54,7 +54,10 @@ export function LearnPage() {
   const [wrongChoice, setWrongChoice] = useState(false);
 
   const unit: UnitExecutionDto | undefined = data?.activity?.unit ?? undefined;
+  const fallback = data?.activity?.fallback ?? null;
   const ink = useInkDocument(unit?.attempt.inkDocumentId ?? null, unit?.attempt.layerId ?? null);
+  const renderedFor = useRef<string | null>(null);
+  const returning = useRef<string | null>(null);
   const writable =
     !!unit && isInkWritable(unit.status) && (ink.snapshot?.writable ?? false) && !ink.leaseBlock;
   const teacherStrokes = ink.otherStrokes.length;
@@ -73,10 +76,58 @@ export function LearnPage() {
   useEffect(() => {
     void load();
   }, [load]);
-  // 강사 판정·계획 변경·블록 종료가 서버에서 바뀌면 바로 다시 읽는다 (M4). 내 획(stroke)은 제외.
+  // 강사 판정·계획 변경·블록 종료·대체 배정·복귀 명령이 서버에서 바뀌면 바로 다시 읽는다 (M4·M5). 내 획(stroke)은 제외.
   useRealtimeChannel(studentId ? `student:${studentId}` : null, (e) => {
     if (e.type === 'activity.changed' && e.reason !== 'stroke') void load();
+    if (e.type === 'activity.return_requested') void load();
   });
+
+  // 표시 수신 확인 (02 §7): 단위를 실제로 그린 뒤 한 번 서버에 알려 노출 이력을 남긴다. 대체 배정이면 RESERVED→ACTIVE
+  useEffect(() => {
+    const id = unit?.executionId;
+    if (!id || !ink.ready || renderedFor.current === id) return;
+    renderedFor.current = id;
+    void api('POST', `/units/${id}/rendered`).catch(() => {
+      renderedFor.current = null; // 다음 렌더에서 다시
+    });
+  }, [unit?.executionId, ink.ready]);
+
+  // 복귀 명령 (02 §7 재개입, 03 §7): 현재 획을 마치고 미전송 획을 보낸 뒤 적용을 확인하면 원래 문제로 돌아간다
+  useEffect(() => {
+    const cmd = fallback?.returnCommandId;
+    const aid = fallback?.assignmentId;
+    if (!cmd || !aid || returning.current === cmd) return;
+    returning.current = cmd;
+    setNotice('선생님이 함께 볼 준비가 됐어요. 필기를 저장하고 원래 문제로 돌아갑니다…');
+    let cancelled = false;
+    const go = async () => {
+      const ok = await ink.flush();
+      if (cancelled) return;
+      if (!ok) {
+        setNotice('필기를 아직 저장하지 못해 잠시 뒤 다시 시도합니다 (연결을 확인해 주세요).');
+        window.setTimeout(() => {
+          if (!cancelled) {
+            returning.current = null;
+            void load();
+          }
+        }, 3000);
+        return;
+      }
+      try {
+        await api('POST', `/me/fallback/${aid}/return-applied`, { commandId: cmd });
+        await load();
+        setNotice('원래 문제로 돌아왔어요. 대체 문제의 풀이는 그대로 남아 있어요.');
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : '복귀하지 못했습니다.');
+        returning.current = null;
+      }
+    };
+    void go();
+    return () => {
+      cancelled = true;
+    };
+    // commandId마다 한 번만 실행한다
+  }, [fallback?.returnCommandId, fallback?.assignmentId]);
 
   // 단위가 바뀌면 보조 상태 초기화
   useEffect(() => {
@@ -252,6 +303,30 @@ export function LearnPage() {
 
   return (
     <div className="learn">
+      {fallback && (
+        <div
+          className="fallback-bar"
+          data-fallback={fallback.status}
+          data-fallback-kind={fallback.kind}
+        >
+          <div>
+            <strong>
+              {fallback.kind === 'RESUME'
+                ? '중단했던 대체 문제를 이어서 풀어요'
+                : '선생님을 기다리는 동안 풀어 볼 새 문제예요'}
+            </strong>
+            <span className="muted small">
+              {' '}
+              · 원래 문제{fallback.originBlockTitle ? `: ${fallback.originBlockTitle}` : ''}
+              {fallback.originUnitLabel ? ` · ${fallback.originUnitLabel}` : ''}
+              {fallback.returnCommandId && ' · 곧 원래 문제로 돌아갑니다'}
+            </span>
+          </div>
+          {fallback.originHelpRequestId && (
+            <HelpButton studentId={studentId} compact requestId={fallback.originHelpRequestId} />
+          )}
+        </div>
+      )}
       <div className="learn-bar">
         <div>
           <strong>{a.blockTitle}</strong>
@@ -384,7 +459,7 @@ export function LearnPage() {
         <section className="panel answer-sheet">
           <div className="topbar">
             <h2>정답을 보고 스스로 채점하세요</h2>
-            <HelpButton studentId={studentId} compact />
+            <HelpButton studentId={studentId} compact unitExecutionId={unit.executionId} />
             {answer && (
               <button onClick={() => setShowAnswer((v) => !v)}>
                 {showAnswer ? '정답 숨기기' : '정답 겹쳐 보기'}
@@ -439,7 +514,7 @@ export function LearnPage() {
       {unit.status === 'AWAITING_REVIEW' && (
         <section className="panel answer-sheet">
           <h2>선생님 확인을 기다리는 중</h2>
-          <HelpButton studentId={studentId} compact />
+          <HelpButton studentId={studentId} compact unitExecutionId={unit.executionId} />
           <p className="muted small">
             자가채점 결과:{' '}
             {unit.attempt.selfResult === 'CORRECT'
@@ -462,7 +537,7 @@ export function LearnPage() {
           <button className="primary big" disabled={!canComplete} onClick={() => void complete()}>
             {busy === 'complete' ? '확인 중…' : '다 풀었어요'}
           </button>
-          <HelpButton studentId={studentId} />
+          <HelpButton studentId={studentId} unitExecutionId={unit.executionId} />
           {!canComplete &&
             writable &&
             ink.strokes.length > 0 &&
@@ -494,8 +569,11 @@ function Outline({ data, current }: { data: CurrentActivityResponse; current: st
   return (
     <ol className="outline">
       {data.outline.map((o) => (
-        <li key={o.blockExecutionId} className={current === o.blockExecutionId ? 'current' : ''}>
-          {o.blockTitle}
+        <li
+          key={o.blockExecutionId}
+          className={`${current === o.blockExecutionId ? 'current' : ''} ${o.fallback ? 'fallback' : ''}`}
+        >
+          {o.fallback && <span className="badge draft">대체</span>} {o.blockTitle}
           <span className="muted small">
             {' '}
             · {o.status === 'COMPLETED' ? '완료' : o.status === 'ACTIVE' ? '진행 중' : '대기'}

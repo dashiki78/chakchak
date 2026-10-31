@@ -32,8 +32,9 @@ import {
 import { audit } from '../lib/audit.js';
 import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
-import { loadCurrentActivity } from './learn.js';
+import { loadCurrentActivity, originPointer } from './learn.js';
 import { assertSessionAccess } from './sessions.js';
+import { loadActiveAssignment, maybeAutoFallback, requestReturn } from '../fallback/service.js';
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -89,6 +90,7 @@ export async function helpRoutes(app: FastifyInstance): Promise<void> {
     CreateHelpRequest.parse(req.body ?? {});
     const key = idempotencyKeyOf(req);
     let notify: { sessionId: string; helpRequestId: string } | null = null;
+    let fallbackAssigned = false;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scope(p), key, 'help.create', {}, async () => {
         const ctx = await currentContext(c, p.academyId, p.studentId);
@@ -98,13 +100,36 @@ export async function helpRoutes(app: FastifyInstance): Promise<void> {
             '지금은 진행 중인 활동이 없어 요청할 수 없습니다.',
           );
         const { row, created } = await createOrGetRequest(c, p.academyId, ctx, 'STUDENT');
-        if (created) notify = { sessionId: ctx.sessionId, helpRequestId: row.id };
+        if (created) {
+          notify = { sessionId: ctx.sessionId, helpRequestId: row.id };
+          // 질문 접수와 자동 대체 배정은 한 명령으로 처리하되 별도 엔티티다. 후보가 없어도 질문은 생성된다 (06 §5-1)
+          const ssRow = await c.query<{ id: string }>(
+            `SELECT id FROM session_students WHERE session_id = $1 AND student_id = $2`,
+            [ctx.sessionId, p.studentId],
+          );
+          if (ssRow.rows[0]) {
+            const fb = await maybeAutoFallback(c, {
+              academyId: p.academyId,
+              sessionId: ctx.sessionId,
+              sessionStudentId: ssRow.rows[0].id,
+              studentId: p.studentId,
+              origin: await originPointer(c, p.academyId, p.studentId),
+            });
+            if (fb) fallbackAssigned = true;
+          }
+        }
         return { status: created ? 201 : 200, body: requestDto(row) };
       }),
     );
     if (notify) {
       const n = notify as { sessionId: string; helpRequestId: string };
       app.realtime.notifyHelp({ ...n, studentId: p.studentId, reason: 'request' });
+      if (fallbackAssigned)
+        app.realtime.notifyActivity({
+          sessionId: n.sessionId,
+          studentId: p.studentId,
+          reason: 'fallback',
+        });
     }
     return reply.status(result.status).send(result.body);
   });
@@ -294,6 +319,12 @@ export async function helpRoutes(app: FastifyInstance): Promise<void> {
       helpRequestId: string | null;
       reason: string;
     }[] = [];
+    let returnNotify: {
+      sessionId: string;
+      studentId: string;
+      assignmentId: string;
+      commandId: string | null;
+    } | null = null;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scope(p), key, 'intervention.start', body, async () => {
         // 학생의 현재 수업
@@ -372,6 +403,22 @@ export async function helpRoutes(app: FastifyInstance): Promise<void> {
           helpRequestId: requestId,
           reason: 'service',
         });
+        // 재개입: 대체학습 중이면 원래 과제로 복귀 명령을 보낸다 (02 §7). 학생 기기가 적용을 확인해야 끝난다
+        const ssRow = await c.query<{ id: string }>(
+          `SELECT id FROM session_students WHERE session_id = $1 AND student_id = $2`,
+          [sess.session_id, body.studentId],
+        );
+        const fa = ssRow.rows[0] ? await loadActiveAssignment(c, ssRow.rows[0].id) : null;
+        if (fa) {
+          const r = await requestReturn(c, p.academyId, fa, p.membershipId);
+          if (r.changed)
+            returnNotify = {
+              sessionId: sess.session_id,
+              studentId: body.studentId,
+              assignmentId: fa.id,
+              commandId: r.commandId,
+            };
+        }
         return {
           status: 201,
           body: interventionDto((await loadIntervention(c, ins.rows[0]!.id))!),
@@ -379,6 +426,21 @@ export async function helpRoutes(app: FastifyInstance): Promise<void> {
       }),
     );
     for (const n of notifies) app.realtime.notifyHelp(n);
+    if (returnNotify) {
+      const n = returnNotify as {
+        sessionId: string;
+        studentId: string;
+        assignmentId: string;
+        commandId: string | null;
+      };
+      if (n.commandId) app.realtime.notifyReturn({ ...n, commandId: n.commandId });
+      else
+        app.realtime.notifyActivity({
+          sessionId: n.sessionId,
+          studentId: n.studentId,
+          reason: 'fallback',
+        });
+    }
     return reply.status(result.status).send(result.body);
   });
 

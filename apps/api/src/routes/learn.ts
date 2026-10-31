@@ -34,6 +34,13 @@ import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
 import { loadOps } from '../ink/ops.js';
 import { createOrGetRequest, resolveRequestsForUnit } from '../help/service.js';
+import {
+  completeIfFallback,
+  loadActiveAssignment,
+  markExposure,
+  maybeAutoFallback,
+  type OriginPointer,
+} from '../fallback/service.js';
 import { currentContext } from './help.js';
 
 const execParam = z.object({ executionId: z.uuid() });
@@ -72,11 +79,13 @@ const UNIT_SQL = `
   SELECT ue.id, ue.status, ue.teacher_result, ue.revision, ue.current_attempt_id, ue.block_execution_id,
          be.status AS block_execution_status, ss.session_id, ss.id AS session_student_id, ss.student_id,
          bu.label, bu.unit_kind, bu.logical_width, bu.logical_height, bu.background_asset_id, bu.answer_mode,
-         pb.progression_policy, pb.wrong_policy, pb.teacher_check_rule,
+         COALESCE(pb.progression_policy, 'SELF_PROCEED') AS progression_policy,
+         COALESCE(pb.wrong_policy, 'ALLOW_REVISE') AS wrong_policy,
+         COALESCE(pb.teacher_check_rule, 'NONE') AS teacher_check_rule,
          ak.status AS ak_status, ak.answer_version, ak.ink_document_id AS answer_doc_id
     FROM unit_executions ue
     JOIN block_executions be ON be.id = ue.block_execution_id
-    JOIN plan_blocks pb ON pb.id = be.plan_block_id
+    LEFT JOIN plan_blocks pb ON pb.id = be.plan_block_id -- 대체학습 수행은 계획 항목이 없다(기본 정책)
     JOIN session_students ss ON ss.id = be.session_student_id
     JOIN block_units bu ON bu.id = ue.block_unit_id
     LEFT JOIN answer_keys ak ON ak.unit_id = bu.id
@@ -137,7 +146,10 @@ async function unitDto(c: PoolClient, academyId: string, row: UnitRow): Promise<
   };
 }
 
-export async function loadCurrentActivity(
+/**
+ * 계획 순서상의 현재 활동 (대체학습 배정은 보지 않는다). 복귀 포인터·자동 배정 조건 판단에 쓴다.
+ */
+export async function loadPlanActivity(
   c: PoolClient,
   academyId: string,
   studentId: string,
@@ -197,6 +209,7 @@ export async function loadCurrentActivity(
     unitPosition: null,
     concept: null,
     video: null,
+    fallback: null,
   };
   if (cur.kind === 'CONCEPT') {
     const notes = typeof cur.config.studentNotes === 'string' ? cur.config.studentNotes : '';
@@ -247,6 +260,130 @@ export async function loadCurrentActivity(
       unitPosition: { index: uidx, total: us.rows.length },
     },
   };
+}
+
+/**
+ * 학생의 현재 활동 (06 §2 /me/current-activity). 진행 중인 대체학습 배정이 있으면 그 단위가 현재 활동이고
+ * (02 §7, 03 §7), 원래 계획 단위는 손대지 않은 채 fallback 메타에 원래 위치·질문을 함께 준다.
+ */
+export async function loadCurrentActivity(
+  c: PoolClient,
+  academyId: string,
+  studentId: string,
+): Promise<CurrentActivityResponse> {
+  const plan = await loadPlanActivity(c, academyId, studentId);
+  if (!plan.session) return plan;
+  const ss = await c.query<{ id: string }>(
+    `SELECT id FROM session_students WHERE session_id = $1 AND student_id = $2`,
+    [plan.session.id, studentId],
+  );
+  if (!ss.rows[0]) return plan;
+  const fa = await loadActiveAssignment(c, ss.rows[0].id);
+  if (!fa || !fa.block_execution_id || !fa.unit_execution_id) return plan;
+  const be = await c.query<{ status: BlockExecutionStatus; revision: string; kind: BlockKind }>(
+    `SELECT be.status, be.revision, bt.kind FROM block_executions be
+       JOIN block_versions bv ON bv.id = be.block_version_id JOIN block_templates bt ON bt.id = bv.template_id
+      WHERE be.id = $1`,
+    [fa.block_execution_id],
+  );
+  const b = be.rows[0];
+  const row = await loadUnit(c, fa.unit_execution_id);
+  if (!b || !row) return plan;
+  const ptr = fa.resume_pointer as Partial<OriginPointer>;
+  const outline = [
+    ...plan.outline,
+    {
+      blockExecutionId: fa.block_execution_id,
+      blockKind: b.kind,
+      blockTitle: fa.block_title,
+      status: b.status,
+      fallback: true,
+    },
+  ];
+  return {
+    session: plan.session,
+    outline,
+    activity: {
+      blockExecutionId: fa.block_execution_id,
+      blockKind: b.kind,
+      blockTitle: fa.block_title,
+      status: b.status,
+      revision: Number(b.revision),
+      position: plan.activity?.position ?? {
+        index: plan.outline.length,
+        total: plan.outline.length,
+      },
+      unit: await unitDto(c, academyId, row),
+      unitPosition: null,
+      concept: null,
+      video: null,
+      fallback: {
+        assignmentId: fa.id,
+        kind: fa.kind,
+        status: fa.status,
+        originHelpRequestId: fa.origin_help_request_id,
+        originBlockTitle: ptr.blockTitle ?? null,
+        originUnitLabel: ptr.unitLabel ?? null,
+        returnCommandId:
+          fa.return_command_id && !fa.return_applied_at ? fa.return_command_id : null,
+        startedAt: fa.started_at?.toISOString() ?? null,
+      },
+    },
+  };
+}
+
+/** 복귀 포인터: 학생의 현재 계획 활동 (대체 배정 자체는 제외). */
+export async function originPointer(
+  c: PoolClient,
+  academyId: string,
+  studentId: string,
+): Promise<OriginPointer> {
+  const act = await loadPlanActivity(c, academyId, studentId);
+  const a = act.activity;
+  let inkLatestSeq: number | null = null;
+  if (a?.unit) {
+    const d = await c.query<{ latest_seq: string }>(
+      `SELECT latest_seq FROM ink_documents WHERE id = $1`,
+      [a.unit.attempt.inkDocumentId],
+    );
+    inkLatestSeq = d.rows[0] ? Number(d.rows[0].latest_seq) : null;
+  }
+  return {
+    blockExecutionId: a?.blockExecutionId ?? null,
+    unitExecutionId: a?.unit?.executionId ?? null,
+    attemptId: a?.unit?.attempt.id ?? null,
+    blockTitle: a?.blockTitle ?? null,
+    unitLabel: a?.unit?.label ?? null,
+    unitStatus: a?.unit?.status ?? null,
+    inkLatestSeq,
+  };
+}
+
+/**
+ * 단위 상태가 바뀐 뒤의 대체학습 후처리: 완료 노출 기록, 대체 수행이 끝났으면 배정 COMPLETED,
+ * 그래도 학생이 여전히 기다리는 중이면 다음 새 단위 자동 배정 (02 §7 후보 소진 규칙).
+ * 돌려주는 값은 대체학습 상태가 바뀌었는지 (activity.changed reason=fallback 방송용).
+ */
+async function afterUnitChange(
+  c: PoolClient,
+  academyId: string,
+  row: UnitRow,
+  nextStatus: UnitExecutionStatus,
+  blockCompleted: boolean,
+): Promise<boolean> {
+  if (nextStatus === 'COMPLETED') await markExposure(c, row.student_id, row.id, 'completed');
+  if (!blockCompleted) return false;
+  const done = await completeIfFallback(c, academyId, row.block_execution_id);
+  if (!done) return false;
+  const origin = await originPointer(c, academyId, row.student_id);
+  await maybeAutoFallback(c, {
+    academyId,
+    sessionId: row.session_id,
+    sessionStudentId: row.session_student_id,
+    studentId: row.student_id,
+    origin,
+  });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +645,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const key = idempotencyKeyOf(req);
     let notify: { sessionId: string; studentId: string } | null = null;
     let helpNotify: { helpRequestId: string } | null = null;
+    let fallbackChanged = false;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.selfCheck', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -530,6 +668,8 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
         const blockCompleted = await applyStatus(c, row, next!);
         if (next!.newAttempt)
           await newAttemptIfNeeded(c, p.academyId, row, body.revise === 'CONTINUE');
+        if (await afterUnitChange(c, p.academyId, row, next!.status, blockCompleted))
+          fallbackChanged = true;
         await learningEvent(c, {
           academyId: p.academyId,
           sessionId: row.session_id,
@@ -545,6 +685,15 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
           if (ctx && ctx.unitExecutionId === row.id) {
             const r = await createOrGetRequest(c, p.academyId, ctx, 'SYSTEM', 'REVIEW');
             if (r.created) helpNotify = { helpRequestId: r.row.id };
+            // 확인을 기다리는 동안 독립 진행이 막히면 설정에 따라 대체학습 자동 배정 (02 §7 트리거)
+            const fb = await maybeAutoFallback(c, {
+              academyId: p.academyId,
+              sessionId: row.session_id,
+              sessionStudentId: row.session_student_id,
+              studentId: p.studentId,
+              origin: await originPointer(c, p.academyId, p.studentId),
+            });
+            if (fb) fallbackChanged = true;
           }
         }
         const fresh = (await loadUnit(c, executionId))!;
@@ -567,6 +716,11 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
         helpRequestId: (helpNotify as { helpRequestId: string }).helpRequestId,
         reason: 'request',
       });
+    if (notify && fallbackChanged)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'fallback',
+      });
     return reply.status(result.status).send(result.body);
   });
 
@@ -578,6 +732,7 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
     const key = idempotencyKeyOf(req);
     let notify: { sessionId: string; studentId: string } | null = null;
     let helpResolved = false;
+    let fallbackChanged = false;
     const result = await withTenantTx(app.pool, tenantOf(p), (c) =>
       runIdempotent(c, scopeOf(p), key, 'unit.review', { executionId, ...body }, async () => {
         const row = await loadUnit(c, executionId, true);
@@ -606,6 +761,8 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
         if (resolved.length) helpResolved = true;
         const blockCompleted = await applyStatus(c, row, next!);
         if (next!.newAttempt) await newAttemptIfNeeded(c, p.academyId, row, true);
+        if (await afterUnitChange(c, p.academyId, row, next!.status, blockCompleted))
+          fallbackChanged = true;
         await audit(c, {
           academyId: p.academyId,
           actorKind: 'MEMBER',
@@ -643,6 +800,11 @@ export async function learnRoutes(app: FastifyInstance): Promise<void> {
         ...(notify as { sessionId: string; studentId: string }),
         helpRequestId: null,
         reason: 'resolve',
+      });
+    if (notify && fallbackChanged)
+      app.realtime.notifyActivity({
+        ...(notify as { sessionId: string; studentId: string }),
+        reason: 'fallback',
       });
     return reply.status(result.status).send(result.body);
   });
