@@ -1,10 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { buildSamplePdf } from '../../apps/api/src/dev/sample-pdf.js';
 import {
-  API,
   assignDevice,
   createFixtureStudent,
-  H,
   loginTabletPage,
   loginTeacherApi,
   loginTeacherPage,
