@@ -327,6 +327,11 @@ export function useInkDocument(
   useEffect(() => {
     if (!documentId) return;
     return realtime.subscribe(`ink:${documentId}`, (e) => {
+      if (e.type === 'subscribed') {
+        // (재)구독 성공: 서버의 latest_seq가 내가 아는 것보다 크면 끊긴 사이 놓친 op가 있다 → snapshot으로 따라잡기 (SYNC-02/04)
+        if (e.cursor !== null && e.cursor > latestSeqRef.current) void reloadRef.current();
+        return;
+      }
       if (e.type === 'ink.lease_changed') {
         if (e.layerId !== layerRef.current) return;
         if (e.leaseId === myLeaseId.current) block(null);
@@ -482,13 +487,19 @@ export function useInkDocument(
     return () => window.removeEventListener('beforeunload', h);
   }, []);
 
-  // 온라인 복귀 시 즉시 재전송
+  // 온라인 복귀·실시간 재연결 시 즉시 재전송 (백오프를 기다리지 않는다)
   useEffect(() => {
     const h = () => {
       if (outbox.current.length) schedule(0);
     };
     window.addEventListener('online', h);
-    return () => window.removeEventListener('online', h);
+    const off = realtime.onState((s) => {
+      if (s === 'OPEN') h();
+    });
+    return () => {
+      window.removeEventListener('online', h);
+      off();
+    };
   }, [schedule]);
 
   useEffect(

@@ -480,7 +480,8 @@ function AddUnitPanel({
     api<{ textbooks: TextbookDto[] }>('GET', '/textbooks')
       .then((r) => {
         setBooks(r.textbooks);
-        if (!textbookId && r.textbooks[0]) setTextbookId(r.textbooks[0].id);
+        // 함수형 갱신: 응답이 두 번 오거나(StrictMode) 늦게 와도 사용자가 이미 고른 교재를 덮어쓰지 않는다
+        setTextbookId((cur) => cur || r.textbooks[0]?.id || '');
       })
       .catch(() => undefined);
     // 최초 1회

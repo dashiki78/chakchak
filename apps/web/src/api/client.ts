@@ -47,7 +47,15 @@ export async function api<T>(
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const json: unknown = text ? JSON.parse(text) : null;
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  // 프록시가 API에 닿지 못하면(서버 재시작 중 502/503/504) 본문이 JSON이 아니다. 네트워크 단절과 같이 재시도 대상으로 본다 (SYNC-04)
+  if (res.status >= 502 && res.status <= 504) throw new NetworkError();
+  if (!res.ok && json === null && text) throw new NetworkError();
   if (!res.ok) {
     const e = json as Partial<ApiErrorBody> | null;
     throw new ApiError(

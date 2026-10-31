@@ -209,6 +209,9 @@ class RealtimeClient {
 
 function channelOf(e: RealtimeServerEvent): string | null {
   switch (e.type) {
+    case 'subscribed':
+      // 재접속 뒤 다시 구독되면 핸들러가 cursor로 놓친 것을 따라잡을 수 있게 전달한다 (SYNC-02/04)
+      return e.channel;
     case 'ink.operations':
     case 'ink.lease_changed':
       return `ink:${e.documentId}`;
