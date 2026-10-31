@@ -160,6 +160,11 @@ export async function createFixtureStudent(
     try {
       await c.query('BEGIN');
       await c.query(`DELETE FROM device_assignments WHERE student_id = $1`, [studentId]);
+      await c.query(`DELETE FROM support_requests WHERE student_id = $1`, [studentId]);
+      await c.query(
+        `DELETE FROM session_summaries WHERE session_student_id IN (SELECT id FROM session_students WHERE student_id = $1)`,
+        [studentId],
+      );
       await c.query(`DELETE FROM problem_exposures WHERE student_id = $1`, [studentId]);
       await c.query(`DELETE FROM problem_reservations WHERE student_id = $1`, [studentId]);
       await c.query(

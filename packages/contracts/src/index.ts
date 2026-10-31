@@ -9,3 +9,4 @@ export * from './sessions.js';
 export * from './realtime.js';
 export * from './help.js';
 export * from './fallback.js';
+export * from './director.js';

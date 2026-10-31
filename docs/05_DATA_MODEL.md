@@ -28,7 +28,8 @@
 | student_plans | session_student_id, feedback_manual, required_goal, optional_goal, start_activity, status DRAFT/PUBLISHED, revision |
 | plan_blocks | plan_id, ordinal, block_version_id, selected_units, estimated_minutes, progression_policy SELF_PROCEED/TEACHER_CHECK, wrong_policy ALLOW_REVISE/WAIT_TEACHER, teacher_check_rule NONE/ON_WRONG/ALWAYS |
 | teacher_schedule | session_id, student_id, plan_block_id, planned_start, planned_minutes, ordinal |
-| session_summaries | session_student_id, completed_range, unresolved_notes, rpm_homework, next_start, finalized_by |
+| session_summaries | session_student_id(unique), completed_range, unresolved_notes, rpm_homework, next_start, finalized_by_membership_id, finalized_at, revision |
+| support_requests | session_id, student_id?, note, created_by_membership_id, created_at, acknowledged_by_membership_id?, acknowledged_at?, response? |
 
 학생별 과거 수업은 새 계획에 덮어쓰지 않는다. 복사한 계획은 새 ID와 새 배정이며 이전 수행 기록을 재사용하지 않는다.
 

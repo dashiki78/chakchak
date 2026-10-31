@@ -1344,3 +1344,91 @@ textarea {
 .outline li.fallback {
   font-style: italic;
 }
+
+/* M6: 원장 관제·수업 기록·지원 요청 */
+.director-grid {
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  gap: 16px;
+  align-items: start;
+}
+.director-session {
+  margin-bottom: 14px;
+  padding: 12px;
+}
+.director-table,
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.director-table th,
+.director-table td,
+.report-table th,
+.report-table td {
+  text-align: left;
+  padding: 8px 6px;
+  border-top: 1px solid var(--line, #e3e8eb);
+  vertical-align: top;
+}
+.director-table tbody tr {
+  cursor: pointer;
+}
+.director-table tbody tr.alert {
+  background: #fff8e1;
+}
+.director-table tbody tr.selected {
+  outline: 2px solid var(--teal);
+}
+.director-table td.alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.badge.gray {
+  background: #e9ecef;
+  color: #5f6b73;
+}
+.director-side {
+  position: sticky;
+  top: 16px;
+}
+.support-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+.support-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.support-form input {
+  flex: 1;
+}
+.support-bar {
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid #e0a800;
+  background: #fff8e1;
+}
+.report-student {
+  margin-bottom: 14px;
+}
+.summary-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+.summary-form .row {
+  grid-column: 1 / -1;
+}
+.warn-text {
+  color: #9a6700;
+}

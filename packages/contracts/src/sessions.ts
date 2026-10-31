@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { BlockKind, BlockVersionStatus } from './blocks.js';
 import type { BlockActivityDto, UnitPolicyDto } from './learn.js';
 import type { FallbackPolicyDto, LiveFallbackDto } from './fallback.js';
+import type { SupportRequestDto } from './director.js';
 import type { LiveDeviceDto } from './realtime.js';
 import type { HelpRequestDto, InterventionDto } from './help.js';
 
@@ -215,7 +216,14 @@ export interface LiveStudentDto {
   grade: string | null;
   device: LiveDeviceDto | null;
   activity: BlockActivityDto | null;
-  outline: { blockExecutionId: string; blockKind: string; blockTitle: string; status: string }[];
+  outline: {
+    blockExecutionId: string;
+    blockKind: string;
+    blockTitle: string;
+    status: string;
+    /** 대체학습 수행 (계획 순서 밖) */
+    fallback?: boolean;
+  }[];
   planStatus: PlanStatus;
   /** 강사 확인을 기다리는 단위 수행 */
   awaitingReview: boolean;
@@ -246,6 +254,8 @@ export interface LiveSessionResponse {
   myIntervention: InterventionDto | null;
   /** 지금 로그인한 강사가 PC에서 선택한 학생 (태블릿 첨삭 화면 공유용, 서버 메모리) */
   focus: SessionFocusDto | null;
+  /** 원장의 ‘지원 필요’ 표시 (미확인 먼저) */
+  support: SupportRequestDto[];
   serverTime: string;
 }
 

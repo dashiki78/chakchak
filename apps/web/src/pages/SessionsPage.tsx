@@ -267,6 +267,9 @@ export function SessionsPage() {
                       </Link>{' '}
                       <Link className="btn" to={`/teacher/sessions/${s.id}/live`}>
                         라이브
+                      </Link>{' '}
+                      <Link className="btn" to={`/teacher/sessions/${s.id}/report`}>
+                        기록
                       </Link>
                     </td>
                   </tr>

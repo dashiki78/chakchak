@@ -25,6 +25,7 @@ import { learningEvent } from '../lib/events.js';
 import { idempotencyKeyOf, runIdempotent } from '../lib/idempotency.js';
 import { loadCurrentActivity } from './learn.js';
 import { listInterventions, listRequests } from '../help/service.js';
+import { listSupportRequests } from '../director/service.js';
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -180,6 +181,82 @@ async function ensureSessionStudent(
 // 라우트
 // ---------------------------------------------------------------------------
 
+/**
+ * 수업의 학생별 라이브 상태 (강사 라이브·원장 관제 공용). 현재 활동·기기 연결·확인 대기·요청·지도·대체학습.
+ */
+export async function buildLiveStudents(
+  c: PoolClient,
+  app: FastifyInstance,
+  row: { id: string },
+): Promise<{
+  students: LiveStudentDto[];
+  queue: Awaited<ReturnType<typeof listRequests>>;
+  interventions: Awaited<ReturnType<typeof listInterventions>>;
+}> {
+  const id = row.id;
+  const st = await c.query<{
+    session_student_id: string;
+    student_id: string;
+    display_name: string;
+    grade: string | null;
+    plan_status: PlanStatus;
+    device_id: string | null;
+    device_name: string | null;
+    last_seen_at: Date | null;
+    awaiting: boolean;
+  }>(
+    `SELECT ss.id AS session_student_id, s.id AS student_id, s.display_name, s.grade, sp.status AS plan_status,
+            d.id AS device_id, d.name AS device_name, d.last_seen_at,
+            EXISTS (SELECT 1 FROM block_executions be JOIN unit_executions ue ON ue.block_execution_id = be.id
+                     WHERE be.session_student_id = ss.id AND ue.status = 'AWAITING_REVIEW') AS awaiting
+       FROM session_students ss
+       JOIN students s ON s.id = ss.student_id
+       JOIN student_plans sp ON sp.session_student_id = ss.id
+       LEFT JOIN device_assignments da ON da.student_id = s.id AND da.released_at IS NULL
+       LEFT JOIN devices d ON d.id = da.device_id
+      WHERE ss.session_id = $1 ORDER BY s.display_name`,
+    [id],
+  );
+  const queue = await listRequests(c, { sessionId: id, activeOnly: true });
+  const interventions = await listInterventions(c, { sessionId: id });
+  const students: LiveStudentDto[] = [];
+  for (const x of st.rows) {
+    const act = await loadCurrentActivity(c, (await academyOf(c)) ?? '', x.student_id);
+    const mine = interventions.filter((i) => i.studentId === x.student_id);
+    const recent = x.last_seen_at ? Date.now() - x.last_seen_at.getTime() < 60_000 : false;
+    students.push({
+      sessionStudentId: x.session_student_id,
+      studentId: x.student_id,
+      displayName: x.display_name,
+      grade: x.grade,
+      device: x.device_id
+        ? {
+            deviceId: x.device_id,
+            deviceName: x.device_name!,
+            online: app.realtime.isDeviceConnected(x.device_id) || recent,
+            lastSeenAt: x.last_seen_at?.toISOString() ?? null,
+          }
+        : null,
+      activity: act.session?.id === id ? act.activity : null,
+      outline: act.session?.id === id ? act.outline : [],
+      planStatus: x.plan_status,
+      awaitingReview: x.awaiting,
+      helpRequests: queue.filter((q) => q.studentId === x.student_id),
+      intervention: mine.find((i) => i.endedAt === null) ?? null,
+      interventionSeconds: mine.reduce((sum, i) => sum + i.durationSeconds, 0),
+      interventionCount: mine.length,
+      fallback: await liveFallback(c, x.session_student_id, x.student_id),
+    });
+  }
+  return { students, queue, interventions };
+}
+
+/** 트랜잭션의 학원 컨텍스트 (loadCurrentActivity가 academyId를 요구하지만 RLS가 범위를 정한다). */
+async function academyOf(c: PoolClient): Promise<string | null> {
+  const r = await c.query<{ id: string }>(`SELECT app_academy_id()::text AS id`);
+  return r.rows[0]?.id || null;
+}
+
 export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   /** 반 목록 (수업 만들기용). 담당 강사·등록 학생 포함. */
   app.get('/api/v1/classes', async (req) => {
@@ -269,60 +346,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(req.params);
     return withTenantTx(app.pool, tenantOf(p), async (c): Promise<LiveSessionResponse> => {
       const row = await loadSessionRow(c, p, id);
-      const st = await c.query<{
-        session_student_id: string;
-        student_id: string;
-        display_name: string;
-        grade: string | null;
-        plan_status: PlanStatus;
-        device_id: string | null;
-        device_name: string | null;
-        last_seen_at: Date | null;
-        awaiting: boolean;
-      }>(
-        `SELECT ss.id AS session_student_id, s.id AS student_id, s.display_name, s.grade, sp.status AS plan_status,
-                d.id AS device_id, d.name AS device_name, d.last_seen_at,
-                EXISTS (SELECT 1 FROM block_executions be JOIN unit_executions ue ON ue.block_execution_id = be.id
-                         WHERE be.session_student_id = ss.id AND ue.status = 'AWAITING_REVIEW') AS awaiting
-           FROM session_students ss
-           JOIN students s ON s.id = ss.student_id
-           JOIN student_plans sp ON sp.session_student_id = ss.id
-           LEFT JOIN device_assignments da ON da.student_id = s.id AND da.released_at IS NULL
-           LEFT JOIN devices d ON d.id = da.device_id
-          WHERE ss.session_id = $1 ORDER BY s.display_name`,
-        [id],
-      );
-      const queue = await listRequests(c, { sessionId: id, activeOnly: true });
-      const interventions = await listInterventions(c, { sessionId: id });
-      const students: LiveStudentDto[] = [];
-      for (const x of st.rows) {
-        const act = await loadCurrentActivity(c, p.academyId, x.student_id);
-        const mine = interventions.filter((i) => i.studentId === x.student_id);
-        const recent = x.last_seen_at ? Date.now() - x.last_seen_at.getTime() < 60_000 : false;
-        students.push({
-          sessionStudentId: x.session_student_id,
-          studentId: x.student_id,
-          displayName: x.display_name,
-          grade: x.grade,
-          device: x.device_id
-            ? {
-                deviceId: x.device_id,
-                deviceName: x.device_name!,
-                online: app.realtime.isDeviceConnected(x.device_id) || recent,
-                lastSeenAt: x.last_seen_at?.toISOString() ?? null,
-              }
-            : null,
-          activity: act.session?.id === id ? act.activity : null,
-          outline: act.session?.id === id ? act.outline : [],
-          planStatus: x.plan_status,
-          awaitingReview: x.awaiting,
-          helpRequests: queue.filter((q) => q.studentId === x.student_id),
-          intervention: mine.find((i) => i.endedAt === null) ?? null,
-          interventionSeconds: mine.reduce((sum, i) => sum + i.durationSeconds, 0),
-          interventionCount: mine.length,
-          fallback: await liveFallback(c, x.session_student_id, x.student_id),
-        });
-      }
+      const { students, queue, interventions } = await buildLiveStudents(c, app, row);
       return {
         session: {
           id: row.id,
@@ -338,6 +362,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
             (i) => i.endedAt === null && i.teacherMembershipId === p.membershipId,
           ) ?? null,
         focus: app.realtime.getFocus(id, p.membershipId),
+        support: await listSupportRequests(c, id),
         serverTime: new Date().toISOString(),
       };
     });

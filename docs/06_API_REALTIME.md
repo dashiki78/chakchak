@@ -52,8 +52,10 @@
 | POST /ink/:id/lease | 작성권한자 | 레이어 작성 lease 얻기·갱신. `takeover: true`면 다른 기기의 유효한 lease 인계 (INK-06) |
 | POST /ink/:id/lease/release | 보유자 | 자기 lease 놓기 (화면을 떠날 때) |
 | PUT /sessions/:id/focus | 담당 교사 | PC가 선택한 학생을 같은 강사의 태블릿에 알림 (서버 메모리, 화면 강제 이동 없음) |
-| GET /director/live | 원장 | 학원 내 운영 지표·갱신 시각 |
-| PUT /sessions/:id/students/:studentId/summary | 담당 교사 | 수업 결과·숙제·다음 시작점 |
+| GET /director/live | 원장 | 오늘·진행 수업별 학생 활동·대기·대체·경보(조정 가능한 초기 기준)·마지막 활동 시각. 읽기 전용 |
+| POST /support-requests, /:id/acknowledge, GET /sessions/:id/support-requests | 원장 → 담당 교사 | ‘지원 필요’ 표시와 교사의 확인 응답 (읽음만으로 확인 처리하지 않음) |
+| GET /sessions/:id/report | 담당 교사·원장 | 학생별 완료·오답·판정·미해결 요청·지도·대체학습·제안 다음 시작점·요약 |
+| PUT /sessions/:id/students/:studentId/summary | 담당 교사·원장 | 완료 범위·미해결 메모·RPM 숙제·다음 시작점 (revision, finalize) |
 
 계획 단계 API와 실시간 상태 API의 DTO를 분리한다. 학생 DTO에 정답 ID·원본 PDF URL을 기본 포함하지 않는다.
 

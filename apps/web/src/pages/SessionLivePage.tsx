@@ -277,6 +277,34 @@ export function SessionLivePage() {
         </div>
       </div>
       {notice && <p className="error">{notice}</p>}
+      {data.support.some((r) => !r.acknowledgedAt) && (
+        <div className="support-bar" data-support="OPEN">
+          {data.support
+            .filter((r) => !r.acknowledgedAt)
+            .map((r) => (
+              <div key={r.id} className="row">
+                <strong>원장 지원 필요 · {r.studentName ?? '수업 전체'}</strong>
+                {r.note && <span className="muted small">{r.note}</span>}
+                <button
+                  className="small-cmd primary"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run(`support:${r.id}`, async () => {
+                      await api(
+                        'POST',
+                        `/support-requests/${r.id}/acknowledge`,
+                        { response: '확인했습니다' },
+                        { idempotencyKey: crypto.randomUUID() },
+                      );
+                    })
+                  }
+                >
+                  확인 응답
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
       {data.myIntervention && (
         <div className="serving-bar" data-serving={data.myIntervention.studentId}>
           <strong>지도 중: {data.myIntervention.studentName}</strong>
