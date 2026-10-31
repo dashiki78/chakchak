@@ -11,6 +11,7 @@ import type {
 import { api, ApiError } from '../api/client';
 import { assetUrl } from '../api/assets';
 import { InkCanvas } from '../ink/InkCanvas';
+import { TeacherInk } from '../ink/TeacherInk';
 import { useInkDocument } from '../ink/useInkDocument';
 import { realtime, useRealtimeChannel, useRealtimeState } from '../realtime/client';
 
@@ -38,7 +39,7 @@ const BLOCK_LABEL: Record<string, string> = {
 /**
  * 강사 라이브 (03 §8): 학생 카드(이름·기기 연결·현재 활동·작성 중 필기)와 오른쪽 대기열.
  * 수업 채널의 activity/presence 이벤트로 다시 읽고, 필기는 각 카드가 ink 채널로 직접 받는다.
- * 첨삭(교사 레이어)·질문 대기열은 M4-2·3.
+ * 선택 학생의 확대 화면에서 교사 레이어로 첨삭한다(M4-3). 선택은 서버에 알려 같은 강사의 태블릿이 따라올 수 있다.
  */
 export function SessionLivePage() {
   const { sessionId = '' } = useParams();
@@ -90,6 +91,14 @@ export function SessionLivePage() {
   useEffect(() => {
     if (rtState === 'OPEN') void load();
   }, [rtState, load]);
+  // PC 선택 공유 (03 §8): 태블릿 첨삭 화면에 ‘PC에서 선택’으로 안내만 한다
+  const pick = useCallback(
+    (id: string | null) => {
+      setSelected(id);
+      void api('PUT', `/sessions/${sessionId}/focus`, { studentId: id }).catch(() => undefined);
+    },
+    [sessionId],
+  );
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
@@ -222,6 +231,9 @@ export function SessionLivePage() {
           </span>
         </div>
         <div className="row">
+          <Link className="btn" to={`/teacher/sessions/${sessionId}/annotate`}>
+            태블릿 첨삭
+          </Link>
           <Link className="btn" to={`/teacher/sessions/${sessionId}`}>
             계획
           </Link>
@@ -264,17 +276,16 @@ export function SessionLivePage() {
                   {sel.displayName} · {sel.activity ? sel.activity.blockTitle : '활동 없음'}
                   {sel.activity?.unit && ` · ${sel.activity.unit.label}`}
                 </h2>
-                <button onClick={() => setSelected(null)}>닫기</button>
+                <button onClick={() => pick(null)}>닫기</button>
               </div>
               {sel.activity?.unit ? (
-                <LiveInk
+                <TeacherInk
                   key={sel.activity.unit.attempt.inkDocumentId}
                   documentId={sel.activity.unit.attempt.inkDocumentId}
                   backgroundAssetId={sel.activity.unit.backgroundAssetId}
                   logicalWidth={sel.activity.unit.logicalWidth}
                   logicalHeight={sel.activity.unit.logicalHeight}
                   maxWidth={900}
-                  large
                 />
               ) : (
                 <p className="muted">문제 풀이 중이 아닙니다.</p>
@@ -295,7 +306,7 @@ export function SessionLivePage() {
                 key={s.studentId}
                 s={s}
                 selected={s.studentId === selected}
-                onSelect={() => setSelected(s.studentId === selected ? null : s.studentId)}
+                onSelect={() => pick(s.studentId === selected ? null : s.studentId)}
                 busy={busy}
                 review={review}
                 blockCmd={blockCmd}
@@ -328,7 +339,7 @@ export function SessionLivePage() {
                       data-request={r.id}
                     >
                       <div>
-                        <button className="small-link" onClick={() => setSelected(r.studentId)}>
+                        <button className="small-link" onClick={() => pick(r.studentId)}>
                           {r.studentName}
                         </button>{' '}
                         <span className={`badge ${r.kind === 'REVIEW' ? '' : 'warn'}`}>
@@ -394,17 +405,12 @@ export function SessionLivePage() {
               </ul>
             </div>
           )}
-          <QueueGroup title="확인 요청" items={queue.review} onPick={setSelected} badge="warn" />
-          <QueueGroup title="수행 과제 없음" items={queue.idle} onPick={setSelected} badge="warn" />
-          <QueueGroup title="연결 끊김" items={queue.offline} onPick={setSelected} badge="" />
-          <QueueGroup
-            title="태블릿 미배정"
-            items={queue.unassigned}
-            onPick={setSelected}
-            badge=""
-          />
-          <QueueGroup title="계획 미게시" items={queue.noPlan} onPick={setSelected} badge="" />
-          <QueueGroup title="오늘 활동 완료" items={queue.done} onPick={setSelected} badge="ok" />
+          <QueueGroup title="확인 요청" items={queue.review} onPick={pick} badge="warn" />
+          <QueueGroup title="수행 과제 없음" items={queue.idle} onPick={pick} badge="warn" />
+          <QueueGroup title="연결 끊김" items={queue.offline} onPick={pick} badge="" />
+          <QueueGroup title="태블릿 미배정" items={queue.unassigned} onPick={pick} badge="" />
+          <QueueGroup title="계획 미게시" items={queue.noPlan} onPick={pick} badge="" />
+          <QueueGroup title="오늘 활동 완료" items={queue.done} onPick={pick} badge="ok" />
           <p className="muted small">
             ‘읽음’과 ‘지도 시작’은 다른 기록입니다. 대기 시간은 실제 지도 시작까지 잽니다.
           </p>
@@ -694,7 +700,7 @@ function LiveInk({
   }, [backgroundAssetId]);
   return (
     <div className="live-ink" data-strokes={ink.strokes.length}>
-      {ink.loading ? (
+      {!ink.ready ? (
         <div className="asset-loading">불러오는 중…</div>
       ) : (
         <InkCanvas

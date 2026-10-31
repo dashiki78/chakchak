@@ -293,6 +293,11 @@ export function InkCanvas({
   };
 
   const bgHeightPct = (logicalHeight / totalHeight) * 100;
+  // 폭을 재기 전(첫 프레임)에도 캔버스가 0×0이 되지 않도록 스테이지(100% × 비율)를 채운다.
+  // 그래야 마운트 직후의 포인터 좌표도 올바른 논리 좌표로 바뀐다.
+  const layerSize = cssWidth
+    ? { width: cssWidth, height: cssHeight }
+    : { width: '100%', height: '100%' };
   const cursor = readOnly
     ? 'default'
     : tool === 'PEN'
@@ -324,16 +329,12 @@ export function InkCanvas({
         {extraHeight > 0 && (
           <div className="ink-margin" style={{ top: `${bgHeightPct}%` }} aria-hidden="true" />
         )}
-        <canvas
-          ref={baseRef}
-          className="ink-layer"
-          style={{ width: cssWidth, height: cssHeight }}
-        />
+        <canvas ref={baseRef} className="ink-layer" style={layerSize} />
         <canvas
           ref={liveRef}
           className="ink-layer ink-live"
           data-tool={readOnly ? 'none' : tool}
-          style={{ width: cssWidth, height: cssHeight, touchAction: 'none', cursor }}
+          style={{ ...layerSize, touchAction: 'none', cursor }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={finish}

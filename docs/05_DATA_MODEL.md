@@ -86,7 +86,7 @@ help_requests의 origin 단위·attempt는 대체학습으로 바뀌지 않는�
 | ink_layers | document_id, layer_kind STUDENT/TEACHER/ANSWER, owner_membership_or_student, permissions |
 | ink_operations | document_id, layer_id, operation_id, client_id, client_seq, server_seq, operation_type, stroke_id, chunk_index?, payload, received_at |
 | ink_snapshots | document_id, layer_id, up_to_seq, object_asset_id or compressed_payload, checksum |
-| document_write_leases | document_id, layer_id, device_id, expires_at, revision |
+| document_write_leases | document_id, layer_id, holder_kind MEMBER/STUDENT, holder_session_id(로그인 세션 또는 기기 세션), holder_label, device_id?, acquired_at, renewed_at, expires_at, revision. unique(document_id, layer_id). 보유자가 바뀌면 id가 바뀐다 |
 | command_receipts | academy_id, actor_id, idempotency_key, command_type, request_hash, response, created_at |
 | audit_events | academy_id, actor_id, action, target_type/id, before_revision, after_revision, created_at |
 

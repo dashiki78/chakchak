@@ -1199,3 +1199,59 @@ textarea {
   border: 1px solid var(--teal);
   background: var(--pale);
 }
+
+/* M4-3: 교사 첨삭·작성 lease·태블릿 첨삭 */
+.lease-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid #e0a800;
+  background: #fff8e1;
+  font-size: 14px;
+}
+.lease-bar .warn-text {
+  color: #9a6700;
+}
+.teacher-ink {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.teacher-tools {
+  flex-wrap: wrap;
+}
+.student-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.chip {
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #d7dee2);
+  background: #fff;
+  font-size: 16px;
+}
+.chip.active {
+  background: var(--teal);
+  color: #fff;
+  border-color: var(--teal);
+}
+.focus-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--teal);
+  background: var(--pale);
+}
+.annotate-main {
+  padding: 12px;
+}

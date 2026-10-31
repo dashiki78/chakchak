@@ -210,7 +210,10 @@ class RealtimeClient {
 function channelOf(e: RealtimeServerEvent): string | null {
   switch (e.type) {
     case 'ink.operations':
+    case 'ink.lease_changed':
       return `ink:${e.documentId}`;
+    case 'session.focus_changed':
+      return `session:${e.sessionId}`;
     case 'activity.changed':
       return e.sessionId ? `session:${e.sessionId}` : null;
     case 'presence.changed':

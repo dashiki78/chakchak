@@ -11,6 +11,7 @@ import {
 import { hashPassword } from '../auth/password.js';
 import { requireMember } from '../auth/plugin.js';
 import { tenantOf, type MemberPrincipal } from '../auth/principal.js';
+import { releaseLeasesOfDevice } from '../ink/lease.js';
 import { withTenantTx } from '../db/tenant.js';
 import { AppError, errors } from '../errors.js';
 import { audit } from '../lib/audit.js';
@@ -290,6 +291,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
           ...(await releaseActive(c, { deviceId: id }, p.membershipId, 'REASSIGNED')),
           ...(await releaseActive(c, { studentId: body.studentId }, p.membershipId, 'REASSIGNED')),
         ];
+        // 풀린 기기가 들고 있던 작성 lease는 새 기기가 바로 쓸 수 있게 지운다 (INK-06)
+        for (const r of released) await releaseLeasesOfDevice(c, r.device_id);
         const a = await c.query<{ id: string }>(
           `INSERT INTO device_assignments (academy_id, device_id, student_id, session_id, assigned_by_membership_id)
            VALUES ($1, $2, $3, $4, $5) RETURNING id`,
@@ -350,6 +353,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       runIdempotent(c, scope(p), key, 'device.release', { id }, async () => {
         const device = await lockDevice(c, id);
         const released = await releaseActive(c, { deviceId: id }, p.membershipId, 'LESSON_END');
+        await releaseLeasesOfDevice(c, id);
         for (const r of released) {
           await audit(c, {
             academyId: p.academyId,

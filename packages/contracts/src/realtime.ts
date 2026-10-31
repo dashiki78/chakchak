@@ -46,6 +46,8 @@ export type RealtimeServerEvent =
       duplicates: string[];
       serverSeq: number;
       committedAt: string;
+      leaseId: string | null;
+      leaseExpiresAt: string | null;
     }
   | {
       type: 'error';
@@ -53,6 +55,8 @@ export type RealtimeServerEvent =
       code: ErrorCode;
       message: string;
       retryable: boolean;
+      /** HTTP 오류 본문의 details와 같다 (예: WRITE_LEASE_REQUIRED의 보유 기기·만료 시각) */
+      details?: unknown;
     }
   | {
       type: 'ink.operations';
@@ -85,6 +89,24 @@ export type RealtimeServerEvent =
       helpRequestId: string | null;
       /** request·acknowledge·service·resolve·cancel·intervention */
       reason: string;
+      at: string;
+    }
+  | {
+      /** 레이어 작성 lease가 새 보유자로 바뀌었다 (INK-06). leaseId가 자기 것이 아니면 읽기 전용으로 전환한다. */
+      type: 'ink.lease_changed';
+      documentId: string;
+      layerId: string;
+      leaseId: string;
+      holderLabel: string;
+      expiresAt: string;
+      at: string;
+    }
+  | {
+      /** 강사 PC가 선택한 학생을 같은 강사의 태블릿에 알린다 (03 §8). 화면을 강제로 이동시키지 않는다. */
+      type: 'session.focus_changed';
+      sessionId: string;
+      membershipId: string;
+      studentId: string | null;
       at: string;
     }
   | { type: 'device.assignment_changed'; deviceId: string; at: string }

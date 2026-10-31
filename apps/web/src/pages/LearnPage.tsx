@@ -16,6 +16,7 @@ import { HelpButton } from '../components/HelpButton';
 import { useAuth } from '../auth/AuthProvider';
 import { useRealtimeChannel } from '../realtime/client';
 import { InkCanvas, type InkTool } from '../ink/InkCanvas';
+import { LeaseBanner } from '../ink/LeaseBanner';
 import { useInkDocument } from '../ink/useInkDocument';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -54,7 +55,9 @@ export function LearnPage() {
 
   const unit: UnitExecutionDto | undefined = data?.activity?.unit ?? undefined;
   const ink = useInkDocument(unit?.attempt.inkDocumentId ?? null, unit?.attempt.layerId ?? null);
-  const writable = !!unit && isInkWritable(unit.status) && (ink.snapshot?.writable ?? false);
+  const writable =
+    !!unit && isInkWritable(unit.status) && (ink.snapshot?.writable ?? false) && !ink.leaseBlock;
+  const teacherStrokes = ink.otherStrokes.length;
 
   const load = useCallback(async () => {
     try {
@@ -263,6 +266,11 @@ export function LearnPage() {
           </span>
         </div>
         <div className="row">
+          {teacherStrokes > 0 && (
+            <span className="badge draft" data-teacher-strokes={teacherStrokes}>
+              선생님 첨삭 {teacherStrokes}
+            </span>
+          )}
           {ink.restoredPending > 0 && ink.pendingCount > 0 && (
             <span className="badge warn">저장 안 된 획 {ink.pendingCount}개 다시 보내는 중</span>
           )}
@@ -341,8 +349,16 @@ export function LearnPage() {
         </div>
       )}
 
+      {unit && isInkWritable(unit.status) && (
+        <LeaseBanner
+          block={ink.leaseBlock}
+          pendingCount={ink.pendingCount}
+          busy={busy !== null}
+          onTakeover={() => void run('takeover', async () => void (await ink.takeover()))}
+        />
+      )}
       {ink.error && <p className="error">{ink.error}</p>}
-      {!ink.loading && (
+      {ink.ready && (
         <InkCanvas
           logicalWidth={unit.logicalWidth}
           logicalHeight={unit.logicalHeight}
@@ -360,7 +376,7 @@ export function LearnPage() {
           maxHeight="calc(100vh - 250px)"
         />
       )}
-      {ink.loading && <p className="muted">필기 불러오는 중…</p>}
+      {!ink.ready && <p className="muted">필기 불러오는 중…</p>}
 
       {notice && <p className="status">{notice}</p>}
 

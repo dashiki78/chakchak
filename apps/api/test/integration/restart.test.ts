@@ -38,7 +38,12 @@ describe('서버 재시작 후 블록·정답 복원 (M1 1-9, SYNC-04 선행)', 
       await c2.call('GET', `/api/v1/ink/${pub.units[0]!.answer.inkDocumentId}/snapshot`)
     ).json();
     expect(after).toEqual(before);
-    expect(snapAfter).toEqual(snapBefore);
+    // 작성 lease는 세션(기기) 단위라 새 로그인에서는 heldByMe가 false다. 문서 내용은 같아야 한다
+    const { lease: leaseBefore, ...docBefore } = snapBefore;
+    const { lease: leaseAfter, ...docAfter } = snapAfter;
+    expect(docAfter).toEqual(docBefore);
+    expect(leaseBefore.heldByMe).toBe(true);
+    expect(leaseAfter).toMatchObject({ heldByMe: false, leaseId: leaseBefore.leaseId });
     expect(snapAfter.operations).toHaveLength(2);
     const books = (await c2.call('GET', '/api/v1/textbooks')).json().textbooks;
     expect(books.map((b: { id: string }) => b.id)).toContain(t.textbookId);

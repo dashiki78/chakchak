@@ -13,6 +13,7 @@ import {
   type SessionDto,
   type SessionListItemDto,
   type SessionStatus,
+  SetFocusRequest,
 } from '@chakchak/contracts';
 import { requireMember } from '../auth/plugin.js';
 import { tenantOf, type MemberPrincipal } from '../auth/principal.js';
@@ -334,9 +335,31 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           interventions.find(
             (i) => i.endedAt === null && i.teacherMembershipId === p.membershipId,
           ) ?? null,
+        focus: app.realtime.getFocus(id, p.membershipId),
         serverTime: new Date().toISOString(),
       };
     });
+  });
+
+  /**
+   * 강사 PC가 선택한 학생을 같은 강사의 태블릿과 공유한다 (03 §8). 서버 메모리에만 두고 수업 채널로 알린다.
+   * 태블릿은 ‘열기’를 눌러야 이동한다. 화면을 강제로 바꾸지 않는다.
+   */
+  app.put('/api/v1/sessions/:id/focus', async (req) => {
+    const p = requireMember(req, ['TEACHER', 'DIRECTOR']);
+    const { id } = idParam.parse(req.params);
+    const body = SetFocusRequest.parse(req.body);
+    await withTenantTx(app.pool, tenantOf(p), async (c) => {
+      await loadSessionRow(c, p, id);
+      if (body.studentId) {
+        const ok = await c.query(
+          `SELECT 1 FROM session_students WHERE session_id = $1 AND student_id = $2`,
+          [id, body.studentId],
+        );
+        if (!ok.rowCount) throw errors.notFound('이 수업의 학생이 아닙니다.');
+      }
+    });
+    return app.realtime.setFocus(id, p.membershipId, body.studentId);
   });
 
   /** 수업 만들기 (06 §2 POST /sessions). 담당은 요청한 강사(원장이면 반의 첫 담당 강사). 학생마다 빈 계획을 만든다. */

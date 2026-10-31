@@ -25,7 +25,14 @@ function send(socket: WebSocket, event: RealtimeServerEvent): void {
 
 function toError(e: unknown, eventId: string | null): RealtimeServerEvent {
   if (e instanceof AppError)
-    return { type: 'error', eventId, code: e.code, message: e.message, retryable: e.retryable };
+    return {
+      type: 'error',
+      eventId,
+      code: e.code,
+      message: e.message,
+      retryable: e.retryable,
+      ...(e.details !== undefined ? { details: e.details } : {}),
+    };
   if (e instanceof ZodError)
     return {
       type: 'error',

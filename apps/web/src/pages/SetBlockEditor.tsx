@@ -429,7 +429,7 @@ function UnitAnswerEditor({
         </p>
       )}
       {ink.error && <p className="error">{ink.error}</p>}
-      {ink.loading ? (
+      {!ink.ready ? (
         <p className="muted">정답 문서 불러오는 중…</p>
       ) : (
         <InkCanvas

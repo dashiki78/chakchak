@@ -1,6 +1,6 @@
 # 08. 구현 순서와 작업 목록
 
-현재 상태: M0~M3 완료, M4 진행 중(M4-1 실시간, M4-2 도움 요청·지도 완료, 2026-10-29). reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
+현재 상태: M0~M3 완료, M4 진행 중(M4-1 실시간, M4-2 도움 요청·지도, M4-3 교사 첨삭·writer lease 완료, 2026-10-31). reference HTML은 완료 증빙이 아니다. 진행하며 `[ ]`를 실제 결과와 함께 갱신한다.
 
 ## M0. 저장소·실행 기반 — 완료 (2026-10-27)
 
@@ -107,10 +107,15 @@ M3 완료 조건: PLAN-01/02·GRADE-03 통과(위). 네 블록 혼합 수업 2�
 
 통과: HELP-01(자동 첨부·중복 1개·취소·재요청), HELP-02(다음 단위로 넘어가도 요청 대상 불변, 새 단위 요청 별도), 02 §8 시각 분리, 강사당 열린 지도 하나, 타 학원·타 학생 404. 실행 명령: `pnpm -F @chakchak/api test:integration`(66개 중 help.test.ts 5개), `pnpm test:e2e`(7개 중 m4-help.spec.ts: 태블릿 ✋ → 대기열 → 읽음·약속 → 지도 시작 → 해결, 모두 6초 내 푸시).
 
-### M4-3. 교사 첨삭 레이어·writer lease
+### M4-3. 교사 첨삭 레이어·writer lease — 완료 (2026-10-31)
 
-- [ ] 교사 태블릿 첨삭이 학생 화면에 별도 레이어로 반영.
-- [ ] writer lease (INK-06).
+- [x] 교사 태블릿 첨삭이 학생 화면에 별도 레이어로 반영. → `POST /ink/:id/layers`(ATTEMPT 문서에 교사 1명당 TEACHER 레이어, 201/200), 교사는 자기 첨삭 레이어에만·학생은 자기 레이어에만 쓰기(403), 다른 레이어의 획을 CHUNK/END/DELETE/RESTORE하면 403(INK-02 서버 보장). 강사 PC 라이브의 확대 화면과 새 태블릿 첨삭 화면 `/teacher/sessions/:id/annotate`가 같은 `TeacherInk`(첨삭 펜·자기 첨삭만 지우개·undo·확대·저장 상태)를 쓴다. 획은 `ink:` 채널로 학생 태블릿에 즉시 ‘선생님 첨삭 N’ 겹침 표시. 학생 지우개는 교사 획에 닿지 않는다. 방송은 보낸 연결도 포함하고 clientId로 자기 op를 무시한다(같은 브라우저의 카드가 첨삭을 받도록, ADR-010 갱신). 0005 마이그레이션
+- [x] writer lease (INK-06). → `document_write_leases`(문서·레이어당 하나, 보유자는 교사 로그인 세션/학생 기기 세션, TTL 90초). 쓰기가 암묵적으로 얻거나 갱신하고, 다른 기기의 유효한 lease면 409 `WRITE_LEASE_REQUIRED`(op 미저장·아웃박스 보존). `POST /ink/:id/lease {takeover}`로 명시적 인계, 보유자가 바뀌면 lease ID가 바뀌고 `ink.lease_changed` 방송 → 이전 기기는 읽기 전용 배너(‘보내지 못한 획 N개’)와 ‘이 기기에서 이어 쓰기’. snapshot에 `writableLayerId`·`lease(heldByMe)`. 기기 아웃·재배정 시 그 기기의 lease 삭제. ADR-012
+- [x] PC 선택 공유 (03 §8). → `PUT /sessions/:id/focus`(서버 메모리, 강사별), `session.focus_changed`, 라이브 DTO `focus`. 태블릿 첨삭 화면은 ‘PC에서 선택: 이름 · 열기/무시’로 안내만 하고 자동 이동하지 않는다
+
+- [x] 단위 전환 직후 캔버스 경쟁 수정. → 새 단위의 라벨이 먼저 바뀌고 이전 문서의 캔버스가 한 렌더 동안 남아 있던 문제(그 사이의 획은 이전 문서 아웃박스로 들어감). `useInkDocument.ready`(지금 문서·레이어의 snapshot을 읽었는지)로 학생·정답·첨삭 캔버스를 가리고, `InkCanvas`는 폭을 재기 전에도 100%×비율로 크기를 가져 마운트 직후 좌표가 맞는다. WS 오류 이벤트에 `details`를 실어 lease 보유 기기·만료 시각이 HTTP와 같게 전달된다
+
+통과: INK-02(학생 지우개로 가로질러도 교사 획 보존, 서버 403), INK-06(두 세션 409 → 인계 → lease_changed → 이전 세션 409·읽기 전용, 기기 아웃 시 해제, 아웃 없는 기기 교체는 인계 필요), 03 §8 선택 공유, AUTH-01/02(타 학원·학생의 레이어 생성·lease 404/401/403). 실행 명령: `pnpm -F @chakchak/api test:integration`(71개 중 annotate-lease.test.ts 5개), `pnpm test:e2e`(8개 중 m4-annotate.spec.ts: 강사 PC + 학생 태블릿 + 교사 태블릿 세 컨텍스트). 미검증: 실제 펜 기기에서의 교사 태블릿 첨삭(마우스만), 손바닥 거치.
 
 ### M4-4. 재연결·서버 재시작 검증
 
@@ -160,3 +165,4 @@ M3 완료 조건: PLAN-01/02·GRADE-03 통과(위). 네 블록 혼합 수업 2�
 | 2026-10-29 | M3-3 | 독립 세트 단위 편집 API(페이지·묶음·라벨·순서·삭제·문항 목록), 단위별 정답·게시, 학생 단위 위치·순차 진행, 블록 이월, 세트 편집 화면(pdf.js 페이지 렌더 업로드, 크롭 합성), 완료 전 revision 재조회 | 통합 55(신규 4: 네 종류 혼합 계획 2개 API 수행 포함), E2E 5(신규 m3-independent-set), 단위 22, typecheck/lint, 스크린샷 | M4 실시간 모니터링·첨삭·질문(+개입 시간 기록) |
 | 2026-10-29 | M4-1 | WebSocket 실시간(인증·채널별 권한·ink op 양방향·ACK·catch-up·활동/presence/할당 변경 방송·권한 철회 시 종료), 강사 라이브 화면(카드·작성 중 필기·대기열·판정/블록 명령), 태블릿·학생 화면 푸시 전환, 연결 상태 배지 | 통합 61(신규 realtime 6), E2E 6(신규 m4-live; m2 WS 차단 보강), 단위 22, typecheck/lint | M4-2 도움 요청·지도·개입 시간, M4-3 첨삭·lease, M4-4 재연결/재시작 |
 | 2026-10-29 | M4-2 | help_requests·teaching_interventions(0004), 학생 한 번 누르기·자동 맥락·중복 방지·취소, 강사 읽음·약속·지도 시작/종료·해결, 확인 대기 자동 REVIEW 요청·판정 시 해결, 대기/초과/지도 시간 계산, 라이브 대기열·지도 중 바·카드 배지, 태블릿 도움 바, help.changed 푸시 | 통합 66(신규 help 5), E2E 7(신규 m4-help), 단위 22, typecheck/lint | M4-3 교사 첨삭 레이어·writer lease, M4-4 재연결/재시작 검증 |
+| 2026-10-31 | M4-3 | 교사 첨삭 레이어(생성 API·권한·타 레이어 획 보호), document_write_leases(0005)·쓰기 시 lease 획득/갱신·409·명시적 인계·lease_changed 방송·기기 아웃 시 해제, snapshot writableLayerId/lease, 강사 PC 확대 화면 첨삭·태블릿 첨삭 화면·PC 선택 공유, 학생 화면 ‘선생님 첨삭’ 배지·lease 배너, 방송에 보낸 연결 포함(clientId로 구분) | 통합 71(신규 annotate-lease 5, restart·realtime 갱신), E2E 8(신규 m4-annotate: PC+학생 태블릿+교사 태블릿), 단위 22, typecheck/lint | M4-4 재연결·서버 재시작 검증(SYNC-02/04), M5 대체학습 |

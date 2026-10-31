@@ -76,12 +76,57 @@ export interface InkOperationsAck {
   duplicates: string[];
   serverSeq: number;
   committedAt: string;
+  /** 이 쓰기로 보유·갱신된 작성 lease (INK-06). 클라이언트는 이 ID로 자기 lease를 식별한다. */
+  leaseId: string | null;
+  leaseExpiresAt: string | null;
 }
 
 export type ServerInkOperation = InkOperation & { serverSeq: number; layerId: string };
 
 export const InkLayerKind = z.enum(['STUDENT', 'TEACHER', 'ANSWER']);
 export type InkLayerKind = z.infer<typeof InkLayerKind>;
+
+/**
+ * 레이어 작성 lease (INK-06, 04 §4). 한 레이어는 한 번에 한 기기(세션)만 쓴다.
+ * 쓰기마다 갱신되고 TTL이 지나면 소멸한다. 다른 기기는 읽기 전용이며 명시적 인계로만 넘겨받는다.
+ */
+export interface LeaseDto {
+  layerId: string;
+  leaseId: string;
+  /** 지금 요청한 세션이 보유자인가 */
+  heldByMe: boolean;
+  /** 보유 기기·사용자 표시 이름 (학생: 태블릿 이름, 교사: 이름) */
+  holderLabel: string;
+  expiresAt: string;
+}
+
+export const AcquireLeaseRequest = z.object({
+  layerId: z.uuid(),
+  /** true면 다른 기기의 유효한 lease를 가져온다. 기본 false → 409 WRITE_LEASE_REQUIRED */
+  takeover: z.boolean().default(false),
+});
+export type AcquireLeaseRequest = z.infer<typeof AcquireLeaseRequest>;
+
+export interface AcquireLeaseResponse {
+  lease: LeaseDto;
+  /** 다른 기기의 유효한 lease를 가져왔는가 */
+  tookOver: boolean;
+  previousHolderLabel: string | null;
+}
+
+export const ReleaseLeaseRequest = z.object({ layerId: z.uuid() });
+export type ReleaseLeaseRequest = z.infer<typeof ReleaseLeaseRequest>;
+
+/** 교사 첨삭 레이어 만들기 (ATTEMPT 문서, 교사 1명당 하나). 이미 있으면 그대로 돌려준다. */
+export const CreateLayerRequest = z.object({ kind: z.literal('TEACHER') });
+export type CreateLayerRequest = z.infer<typeof CreateLayerRequest>;
+
+export interface InkLayerDto {
+  id: string;
+  kind: InkLayerKind;
+  /** 교사 첨삭 레이어의 작성자 표시 이름 */
+  ownerName: string | null;
+}
 
 export interface InkSnapshotResponse {
   documentId: string;
@@ -92,6 +137,10 @@ export interface InkSnapshotResponse {
   latestSeq: number;
   /** 쓰기 가능 여부. 게시된 정답 문서는 false. */
   writable: boolean;
-  layers: { id: string; kind: InkLayerKind }[];
+  /** 지금 요청한 사용자가 쓸 레이어. 교사가 아직 첨삭 레이어를 만들지 않았으면 null. */
+  writableLayerId: string | null;
+  /** writableLayerId의 현재 유효한 lease. 없으면 null */
+  lease: LeaseDto | null;
+  layers: InkLayerDto[];
   operations: ServerInkOperation[];
 }

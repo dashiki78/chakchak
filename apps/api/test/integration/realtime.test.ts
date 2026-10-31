@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import WebSocket from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { RealtimeServerEvent } from '@chakchak/contracts';
 import { Client, testApp } from '../helpers/app.js';
+import { openSock } from '../helpers/ws.js';
 import { migratorClient, purgeAcademies } from '../helpers/db.js';
 import { createAcademyFixture, type AcademyFixture } from '../helpers/fixtures.js';
 import {
@@ -15,62 +15,6 @@ import {
   studentClient,
 } from '../helpers/content.js';
 import { assignBlockVersion } from '../../src/db/assign.js';
-
-/** 테스트용 WS 클라이언트: 받은 이벤트를 큐에 쌓고 type으로 기다린다. */
-class Sock {
-  private queue: RealtimeServerEvent[] = [];
-  private waiters: {
-    pred: (e: RealtimeServerEvent) => boolean;
-    resolve: (e: RealtimeServerEvent) => void;
-  }[] = [];
-  closed: Promise<{ code: number; reason: string }>;
-  constructor(readonly ws: WebSocket) {
-    this.closed = new Promise((r) =>
-      ws.on('close', (code, reason) => r({ code, reason: reason.toString() })),
-    );
-    ws.on('message', (data) => {
-      const e = JSON.parse(data.toString()) as RealtimeServerEvent;
-      const i = this.waiters.findIndex((w) => w.pred(e));
-      if (i >= 0) this.waiters.splice(i, 1)[0]!.resolve(e);
-      else this.queue.push(e);
-    });
-  }
-  send(msg: Record<string, unknown>) {
-    this.ws.send(JSON.stringify(msg));
-  }
-  /** 조건에 맞는 첫 이벤트. 이미 큐에 있으면 즉시. */
-  wait(pred: (e: RealtimeServerEvent) => boolean, ms = 3000): Promise<RealtimeServerEvent> {
-    const i = this.queue.findIndex(pred);
-    if (i >= 0) return Promise.resolve(this.queue.splice(i, 1)[0]!);
-    return new Promise((resolve, reject) => {
-      const w = { pred, resolve };
-      this.waiters.push(w);
-      setTimeout(() => {
-        const k = this.waiters.indexOf(w);
-        if (k >= 0) {
-          this.waiters.splice(k, 1);
-          reject(new Error(`이벤트를 ${ms}ms 안에 받지 못했습니다`));
-        }
-      }, ms);
-    });
-  }
-  waitType(type: RealtimeServerEvent['type'], ms?: number) {
-    return this.wait((e) => e.type === type, ms);
-  }
-  /** 일정 시간 동안 조건에 맞는 이벤트가 오지 않아야 한다. */
-  async none(pred: (e: RealtimeServerEvent) => boolean, ms = 300): Promise<void> {
-    await new Promise((r) => setTimeout(r, ms));
-    expect(this.queue.filter(pred)).toEqual([]);
-  }
-  async request(msg: Record<string, unknown>) {
-    const eventId = randomUUID();
-    this.send({ ...msg, eventId });
-    return this.wait((e) => 'eventId' in e && e.eventId === eventId);
-  }
-  close() {
-    this.ws.close();
-  }
-}
 
 describe('실시간: 인증·구독 권한·획 방송·catch-up·활동 변경·권한 철회 (SYNC-01/03, AUTH-01/02/03)', () => {
   const admin = migratorClient();
@@ -88,16 +32,7 @@ describe('실시간: 인증·구독 권한·획 방송·catch-up·활동 변경�
   let layerId: string;
   let unitExecId: string;
   let deviceId: string;
-  const open = async (cookie: string) => {
-    const ws = new WebSocket(url, { headers: { cookie, origin: 'http://localhost:5173' } });
-    const sock = new Sock(ws);
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
-      ws.once('error', reject);
-      ws.once('close', () => resolve());
-    });
-    return sock;
-  };
+  const open = (cookie: string) => openSock(url, cookie);
 
   beforeAll(async () => {
     await purgeAcademies(admin, [A, B]);
@@ -208,7 +143,7 @@ describe('실시간: 인증·구독 권한·획 방송·catch-up·활동 변경�
     for (const s of [t, tB, st0, st1]) s.close();
   });
 
-  it('SYNC-01: 학생이 WS로 보낸 획이 ACK되고 교사 구독자에게 방송된다. 자기 자신에게는 다시 오지 않는다', async () => {
+  it('SYNC-01: 학생이 WS로 보낸 획이 ACK되고 교사 구독자에게 방송된다. 자기 연결에도 오지만 clientId로 구분한다', async () => {
     const t = await open(ta.cookieHeader());
     const st0 = await open(s0.cookieHeader());
     await Promise.all([t.waitType('hello'), st0.waitType('hello')]);
@@ -249,7 +184,12 @@ describe('실시간: 인증·구독 권한·획 방송·catch-up·활동 변경�
       studentId: fa.students[0]!.id,
       reason: 'unit',
     });
-    await st0.none((e) => e.type === 'ink.operations');
+    // 보낸 연결에도 같은 방송이 온다(같은 브라우저의 다른 캔버스용). 보낸 캔버스는 clientId로 무시한다
+    const echo = (await st0.waitType('ink.operations')) as Extract<
+      RealtimeServerEvent,
+      { type: 'ink.operations' }
+    >;
+    expect(echo.clientId).toBe(clientId);
     // 중복 재전송은 duplicates로 돌아오고 방송되지 않는다 (SYNC-03)
     const again = await st0.request({
       type: 'ink.operations',
@@ -265,6 +205,7 @@ describe('실시간: 인증·구독 권한·획 방송·catch-up·활동 변경�
       serverSeq: 1,
     });
     await t.none((e) => e.type === 'ink.operations');
+    await st0.none((e) => e.type === 'ink.operations');
     // 타 학생 문서에 쓰기 → NOT_FOUND
     const other = (await s1.call('GET', '/api/v1/me/current-activity')).json();
     expect(other.activity).toBeNull();

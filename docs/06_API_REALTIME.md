@@ -44,7 +44,10 @@
 | POST /fallback-assignments/:id/return | 교사 | 현재 필기 안전 저장 후 원래 활동 복귀 명령 |
 | GET /ink/:id/snapshot?afterSeq=N | 권한자 | snapshot과 이후 operation catch-up |
 | POST /ink/:id/operations | 작성권한자 | WS 실패 시 동일 계약의 HTTP 재전송 |
-| POST /ink/:id/lease | 작성권한자 | 기기 인계/획 작성 권한 |
+| POST /ink/:id/layers | 교사 | 학생 풀이 문서에 교사 첨삭 레이어(교사 1명당 하나) 만들기, 있으면 그대로 |
+| POST /ink/:id/lease | 작성권한자 | 레이어 작성 lease 얻기·갱신. `takeover: true`면 다른 기기의 유효한 lease 인계 (INK-06) |
+| POST /ink/:id/lease/release | 보유자 | 자기 lease 놓기 (화면을 떠날 때) |
+| PUT /sessions/:id/focus | 담당 교사 | PC가 선택한 학생을 같은 강사의 태블릿에 알림 (서버 메모리, 화면 강제 이동 없음) |
 | GET /director/live | 원장 | 학원 내 운영 지표·갱신 시각 |
 | PUT /sessions/:id/students/:studentId/summary | 담당 교사 | 수업 결과·숙제·다음 시작점 |
 
@@ -72,6 +75,8 @@ rect는 [0,1] 범위, 폭/높이는 양수, 합이 1을 넘지 않는다. pageIn
 `/api/v1/realtime`. 연결 upgrade 전 인증·Origin 검사. 연결 이후 subscribe·operation·command마다 리소스 권한 확인. 유효기간 만료·권한 철회 시 구독 해제/연결 종료.
 
 구독 예: `session:<id>`(교사·원장), `student-session:<id>`(해당 학생·담당), `ink:<documentId>:<layer>`(권한별). 클라이언트가 학원 ID만 알면 가입할 수 있는 공개 room을 만들지 않는다.
+
+작성 lease(INK-06): `ink.operations`는 레이어의 lease를 암묵적으로 얻거나 갱신한다. 다른 기기(세션)의 유효한 lease가 있으면 409 `WRITE_LEASE_REQUIRED`와 보유 기기 이름·만료 시각을 돌려주고 op는 저장하지 않는다. 보유자가 바뀌면 `ink.lease_changed{documentId, layerId, leaseId, holderLabel, expiresAt}`를 문서 구독자에게 보내고, 자기 leaseId가 아닌 클라이언트는 읽기 전용으로 바뀐다. 다른 레이어(교사 첨삭 ↔ 학생 풀이)는 서로 lease를 공유하지 않으므로 함께 쓸 수 있다.
 
 공통 envelope:
 

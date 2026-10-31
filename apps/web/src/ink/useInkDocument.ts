@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AcquireLeaseResponse,
   InkOperation,
   InkOperationsAck,
   InkPoint,
@@ -24,6 +25,14 @@ const MAX_OPS_PER_FLUSH = 100;
 
 type UndoEntry = { kind: 'add'; strokeId: string } | { kind: 'erase'; strokeIds: string[] };
 
+/** 다른 기기가 이 레이어의 작성 lease를 쥐고 있다 (INK-06). 그동안 이 기기는 읽기 전용이다. */
+export interface LeaseBlock {
+  holderLabel: string;
+  expiresAt: string;
+  /** 내가 쓰던 중 다른 기기가 인계받았다 (처음부터 막힌 것과 문구를 구분) */
+  lostToOther: boolean;
+}
+
 /** 실시간 연결이 있으면 WS로, 아니면(또는 연결 오류면) 같은 계약의 HTTP로 보낸다 (06 §2). */
 async function sendOps(
   documentId: string,
@@ -41,7 +50,7 @@ async function sendOps(
     });
     if (r.type === 'ink.ack') return r;
     if (r.type === 'error' && r.code !== 'INTERNAL')
-      throw new ApiError(400, r.code, r.message, '', r.retryable);
+      throw new ApiError(400, r.code, r.message, '', r.retryable, r.details);
     // 연결 문제는 HTTP로 재시도
   }
   return api<InkOperationsAck>('POST', `/ink/${documentId}/operations`, {
@@ -53,6 +62,8 @@ async function sendOps(
 
 export interface InkDocumentHandle {
   loading: boolean;
+  /** 지금의 documentId·layerId로 snapshot을 다 읽었다. 레이어가 바뀐 직후의 한 렌더를 쓰기 가능으로 보이지 않게 한다 */
+  ready: boolean;
   error: string | null;
   snapshot: InkSnapshotResponse | null;
   /** 내 레이어의 획 (layerId가 null이면 모든 레이어) */
@@ -75,6 +86,10 @@ export interface InkDocumentHandle {
   /** 미전송 op를 지금 보내고 끝날 때까지 기다린다. 실패하면 false. */
   flush: () => Promise<boolean>;
   reload: () => Promise<void>;
+  /** 다른 기기가 작성 중이어서 이 기기가 읽기 전용인 상태. null이면 쓸 수 있다 */
+  leaseBlock: LeaseBlock | null;
+  /** 다른 기기의 lease를 명시적으로 가져온다. 성공하면 미전송 op를 이어서 보낸다 */
+  takeover: () => Promise<boolean>;
 }
 
 /**
@@ -96,6 +111,30 @@ export function useInkDocument(
   const [restoredPending, setRestoredPending] = useState(0);
   const [undoLen, setUndoLen] = useState(0);
   const [redoLen, setRedoLen] = useState(0);
+  const [leaseBlock, setLeaseBlock] = useState<LeaseBlock | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const myLeaseId = useRef<string | null>(null);
+  const leaseTimer = useRef<number | null>(null);
+  const layerRef = useRef<string | null>(layerId);
+  layerRef.current = layerId;
+
+  /** 다른 기기의 lease로 막힘. 만료 시각이 지나면 자동으로 풀어 다시 시도할 수 있게 한다 */
+  const block = (b: LeaseBlock | null) => {
+    setLeaseBlock(b);
+    if (leaseTimer.current !== null) window.clearTimeout(leaseTimer.current);
+    leaseTimer.current = null;
+    if (b) {
+      const ms = new Date(b.expiresAt).getTime() - Date.now();
+      leaseTimer.current = window.setTimeout(
+        () => {
+          leaseTimer.current = null;
+          setLeaseBlock(null);
+          if (outbox.current.length) schedule(0);
+        },
+        Math.max(500, ms + 250),
+      );
+    }
+  };
 
   const stateRef = useRef<InkState>(createInkState());
   const outbox = useRef<InkOperation[]>([]);
@@ -154,6 +193,7 @@ export function useInkDocument(
       const ack = await sendOps(id, layerId, clientId.current, batch);
       inflight.current = null;
       retryDelay.current = 1000;
+      if (ack.leaseId) myLeaseId.current = ack.leaseId;
       setSeq(ack.serverSeq);
       syncCounters();
       persist();
@@ -170,6 +210,15 @@ export function useInkDocument(
         setSaveState('OFFLINE');
         schedule(retryDelay.current);
         retryDelay.current = Math.min(retryDelay.current * 2, 15_000);
+      } else if (e instanceof ApiError && e.code === 'WRITE_LEASE_REQUIRED') {
+        // 다른 기기가 작성 중 (INK-06). op는 아웃박스에 그대로 두고, 인계받으면 이어서 보낸다. 조용히 버리지 않는다
+        const d = (e.details ?? {}) as { holderLabel?: string; expiresAt?: string };
+        setSaveState('LOCAL_ONLY');
+        block({
+          holderLabel: d.holderLabel ?? '다른 기기',
+          expiresAt: d.expiresAt ?? new Date(Date.now() + 90_000).toISOString(),
+          lostToOther: myLeaseId.current !== null,
+        });
       } else {
         setSaveState('ERROR');
         setError(e instanceof Error ? e.message : '저장에 실패했습니다.');
@@ -220,8 +269,20 @@ export function useInkDocument(
       }
       stateRef.current = st;
       setSnapshot(snap);
+      setLoadedKey(`${documentId}:${layerId ?? ''}`);
       latestSeqRef.current = snap.latestSeq;
       setLatestSeq(snap.latestSeq);
+      if (snap.lease && snap.writableLayerId === layerId) {
+        if (snap.lease.heldByMe) {
+          myLeaseId.current = snap.lease.leaseId;
+          block(null);
+        } else
+          block({
+            holderLabel: snap.lease.holderLabel,
+            expiresAt: snap.lease.expiresAt,
+            lostToOther: false,
+          });
+      } else block(null);
       bump();
       syncCounters();
       if (outbox.current.length) {
@@ -247,7 +308,10 @@ export function useInkDocument(
     clientId.current = crypto.randomUUID();
     clientSeq.current = 0;
     stateRef.current = createInkState();
+    myLeaseId.current = null;
+    block(null);
     setSnapshot(null);
+    setLoadedKey(null);
     setSaveState('SERVER_SAVED');
     latestSeqRef.current = 0;
     setLatestSeq(0);
@@ -263,6 +327,17 @@ export function useInkDocument(
   useEffect(() => {
     if (!documentId) return;
     return realtime.subscribe(`ink:${documentId}`, (e) => {
+      if (e.type === 'ink.lease_changed') {
+        if (e.layerId !== layerRef.current) return;
+        if (e.leaseId === myLeaseId.current) block(null);
+        else
+          block({
+            holderLabel: e.holderLabel,
+            expiresAt: e.expiresAt,
+            lostToOther: myLeaseId.current !== null,
+          });
+        return;
+      }
       if (e.type !== 'ink.operations' || e.clientId === clientId.current) return;
       let gap = false;
       for (const op of e.operations) {
@@ -365,6 +440,36 @@ export function useInkDocument(
     syncCounters();
   }, [enqueue]);
 
+  const takeover = useCallback(async (): Promise<boolean> => {
+    const id = docRef.current;
+    if (!id || !layerId) return false;
+    try {
+      const r = await api<AcquireLeaseResponse>('POST', `/ink/${id}/lease`, {
+        layerId,
+        takeover: true,
+      });
+      myLeaseId.current = r.lease.leaseId;
+      block(null);
+      setError(null);
+      if (outbox.current.length) schedule(0);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '인계받지 못했습니다.');
+      return false;
+    }
+  }, [layerId, schedule]);
+
+  // 화면을 떠나면 내 lease를 놓는다 (다른 기기가 바로 쓸 수 있게). 실패해도 TTL로 소멸한다
+  useEffect(() => {
+    return () => {
+      const id = docRef.current;
+      const layer = layerRef.current;
+      if (id && layer && myLeaseId.current && outbox.current.length === 0 && !inflight.current)
+        void api('POST', `/ink/${id}/lease/release`, { layerId: layer }).catch(() => undefined);
+      if (leaseTimer.current !== null) window.clearTimeout(leaseTimer.current);
+    };
+  }, [documentId]);
+
   // 탭을 닫아도 아웃박스는 IndexedDB에 남는다. 전송 중이면 한 번 더 시도할 기회를 준다.
   useEffect(() => {
     const h = (ev: BeforeUnloadEvent) => {
@@ -404,6 +509,7 @@ export function useInkDocument(
 
   return {
     loading,
+    ready: !loading && snapshot !== null && loadedKey === `${documentId}:${layerId ?? ''}`,
     error,
     snapshot,
     strokes,
@@ -420,5 +526,7 @@ export function useInkDocument(
     redo,
     flush,
     reload,
+    leaseBlock,
+    takeover,
   };
 }

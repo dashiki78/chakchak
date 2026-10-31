@@ -6,6 +6,7 @@ import type {
 } from '@chakchak/contracts';
 import type { Principal } from '../auth/principal.js';
 import type { ApplyResult } from '../ink/apply.js';
+import type { LeaseRow } from '../ink/lease.js';
 
 export interface Conn {
   id: string;
@@ -22,6 +23,8 @@ export interface Conn {
  */
 export class RealtimeRegistry {
   private readonly conns = new Set<Conn>();
+  /** 강사별 PC 선택 학생 (03 §8 선택 공유). 키 `${sessionId}:${membershipId}`. 서버 메모리, 재시작 시 사라진다. */
+  private readonly focus = new Map<string, { studentId: string | null; at: string }>();
 
   add(conn: Conn): void {
     this.conns.add(conn);
@@ -35,7 +38,7 @@ export class RealtimeRegistry {
     return this.conns.size;
   }
 
-  /** 채널 구독자에게 보낸다. except는 보낸 기기 자신(자기 op는 ACK로 이미 안다). */
+  /** 채널 구독자에게 보낸다. except가 있으면 그 연결은 제외한다. */
   publish(channel: string, event: RealtimeServerEvent, except?: Conn | null): number {
     const data = JSON.stringify(event);
     let n = 0;
@@ -88,7 +91,49 @@ export class RealtimeRegistry {
     this.publish(`student:${e.studentId}`, event);
   }
 
-  /** ink op 커밋 뒤: 문서 구독자에게 방송하고, 첫 획이면 활동 변경도 알린다. */
+  /** 레이어 작성 lease의 보유자가 바뀌었다 (INK-06). 문서 구독자 모두에게 — 이전 보유 기기가 읽기 전용으로 바뀌어야 한다. */
+  publishLease(documentId: string, row: LeaseRow): void {
+    this.publish(`ink:${documentId}`, {
+      type: 'ink.lease_changed',
+      documentId,
+      layerId: row.layer_id,
+      leaseId: row.id,
+      holderLabel: row.holder_label,
+      expiresAt: row.expires_at.toISOString(),
+      at: new Date().toISOString(),
+    });
+  }
+
+  /** 강사 PC의 선택 학생을 기록하고 수업 채널에 알린다. 태블릿은 같은 강사의 선택만 따른다. */
+  setFocus(
+    sessionId: string,
+    membershipId: string,
+    studentId: string | null,
+  ): { studentId: string | null; at: string } {
+    const v = { studentId, at: new Date().toISOString() };
+    this.focus.set(`${sessionId}:${membershipId}`, v);
+    this.publish(`session:${sessionId}`, {
+      type: 'session.focus_changed',
+      sessionId,
+      membershipId,
+      studentId,
+      at: v.at,
+    });
+    return v;
+  }
+
+  getFocus(
+    sessionId: string,
+    membershipId: string,
+  ): { studentId: string | null; at: string } | null {
+    return this.focus.get(`${sessionId}:${membershipId}`) ?? null;
+  }
+
+  /**
+   * ink op 커밋 뒤: 문서 구독자에게 방송하고, 첫 획이면 활동 변경도 알린다.
+   * 보낸 연결에도 그대로 보낸다. 같은 브라우저 안의 다른 캔버스(라이브 카드 등)가 받아야 하고,
+   * 보낸 캔버스 자신은 clientId로 자기 op를 무시한다 (HTTP 경로와 같은 규칙).
+   */
   afterInkCommit(
     p: Principal,
     documentId: string,
@@ -96,20 +141,18 @@ export class RealtimeRegistry {
     result: ApplyResult,
     sender: Conn | null,
   ): void {
+    void sender;
     if (result.broadcast.length) {
-      this.publish(
-        `ink:${documentId}`,
-        {
-          type: 'ink.operations',
-          documentId,
-          layerId: body.layerId,
-          clientId: body.clientId,
-          operations: result.broadcast,
-          serverSeq: result.ack.serverSeq,
-        },
-        sender,
-      );
+      this.publish(`ink:${documentId}`, {
+        type: 'ink.operations',
+        documentId,
+        layerId: body.layerId,
+        clientId: body.clientId,
+        operations: result.broadcast,
+        serverSeq: result.ack.serverSeq,
+      });
     }
+    if (result.leaseChanged) this.publishLease(documentId, result.lease);
     if (result.ctx) {
       // 작성 중 획도 카드에 반영되도록 매 묶음마다 알리되, 상태 전이는 reason으로 구분한다
       this.notifyActivity({

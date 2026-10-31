@@ -15,6 +15,7 @@ import { SessionsPage } from './pages/SessionsPage';
 import { SessionPlanPage } from './pages/SessionPlanPage';
 import { NewBlockPage } from './pages/NewBlockPage';
 import { SessionLivePage } from './pages/SessionLivePage';
+import { AnnotatePage } from './pages/AnnotatePage';
 
 const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/login" replace /> },
@@ -25,6 +26,7 @@ const router = createBrowserRouter([
       { path: '/teacher/sessions', element: <SessionsPage /> },
       { path: '/teacher/sessions/:sessionId', element: <SessionPlanPage /> },
       { path: '/teacher/sessions/:sessionId/live', element: <SessionLivePage /> },
+      { path: '/teacher/sessions/:sessionId/annotate', element: <AnnotatePage /> },
       { path: '/teacher/devices', element: <DevicesPage /> },
       { path: '/teacher/materials', element: <MaterialsPage /> },
       { path: '/teacher/materials/:textbookId', element: <CropWorkshopPage /> },

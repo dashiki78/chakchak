@@ -239,5 +239,15 @@ export interface LiveSessionResponse {
   queue: HelpRequestDto[];
   /** 지금 로그인한 강사의 열린 지도 */
   myIntervention: InterventionDto | null;
+  /** 지금 로그인한 강사가 PC에서 선택한 학생 (태블릿 첨삭 화면 공유용, 서버 메모리) */
+  focus: SessionFocusDto | null;
   serverTime: string;
 }
+
+export interface SessionFocusDto {
+  studentId: string | null;
+  at: string;
+}
+
+export const SetFocusRequest = z.object({ studentId: z.uuid().nullable() });
+export type SetFocusRequest = z.infer<typeof SetFocusRequest>;
