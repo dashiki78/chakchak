@@ -32,6 +32,8 @@
 
 ## 직접 테스트하려면
 
+처음 쓰는 분은 **[사용설명서(docs/13_USER_MANUAL.md)](docs/13_USER_MANUAL.md)** 부터 보세요(역할별 사용법, 실제 화면 그림 37장).
+
 개발을 모르는 분도 따라 할 수 있는 단계별 안내서가 있습니다: **[docs/12_MANUAL_TEST_GUIDE.md](docs/12_MANUAL_TEST_GUIDE.md)** (화면 그림 포함, 설치부터 원장 관제·수업 기록까지, 실기기 체크리스트).
 
 ## 실행 방법
@@ -165,6 +167,9 @@ reference                초기 HTML 프로토타입 (UX 참고용, 상용 코�
 | `docs/08_IMPLEMENTATION_PLAN.md` | 구현 순서와 단계별 완료 조건, 진행 기록 |
 | `docs/09_DECISIONS.md` | 확정사항·가정·ADR |
 | `docs/10_BUILD_PLAN.md` | 기술 스택·버전, M0·M1 작업 순서, 테스트 전략 |
+| `docs/11_FIELD_TRIAL.md` | 현장 시범(실기기 6대·120분) 준비물·절차·측정표 |
+| `docs/12_MANUAL_TEST_GUIDE.md` | 직접 테스트 안내서(단계별 체크리스트) |
+| `docs/13_USER_MANUAL.md` | 사용설명서(강사·학생·원장 역할별, 화면 그림 포함) |
 | `reference/README.md` | 기존 HTML의 활용 범위와 한계 |
 
 ## 가장 중요한 구분
